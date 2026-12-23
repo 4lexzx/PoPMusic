@@ -19,6 +19,14 @@ export default function TrackList({ tracks, numbered, showAlbum = true, playlist
   const app = useApp()
   const [menu, setMenu] = useState<{ track: Track; x: number; y: number } | null>(null)
 
+  // Al abrir la lista se resuelven las primeras en segundo plano: cuando el
+  // usuario llega a hacer clic, la URL ya está y la canción suena sin esperar.
+  useEffect(() => {
+    const t = setTimeout(() => tracks.slice(0, 10).forEach((tr) => app.prefetch(tr, 'idle')), 450)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tracks])
+
   return (
     <div className={`trackList ${numbered ? 'numbered' : ''} ${!showAlbum && !numbered ? 'compact' : ''}`}>
       {tracks.map((track, i) => {

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { Heart, Music2 } from '../icons'
 import { hd } from '../api'
 import { useArtQuality } from '../ui'
@@ -12,15 +12,31 @@ interface Props {
   sharp?: boolean
 }
 
+/** URLs ya vistas esta sesión: al volver a montar la carátula no parpadea. */
+const seenUrls = new Set<string>()
+
 /** Carátula con fundido al cargar y respaldo si falla. */
 export function Cover({ src, size, className = '', alt = '', sharp = true }: Props) {
   const quality = useArtQuality()
-  const [loaded, setLoaded] = useState(false)
-  const [failed, setFailed] = useState(false)
   // Las miniaturas pequeñas no necesitan 1400 px: se limita al doble del tamaño visible.
   const px = size ? Math.min(quality, Math.max(200, Math.round(size * 2 / 100) * 100)) : quality
   const url = sharp ? hd(src, px) : src
+  const [loaded, setLoaded] = useState(() => !!url && seenUrls.has(url))
+  const [failed, setFailed] = useState(false)
   const style = size ? { width: size, height: size } : undefined
+  const imgRef = useRef<HTMLImageElement>(null)
+
+  // Si la imagen ya está en caché (o se vio antes), se muestra sin fundido:
+  // navegar entre Biblioteca e Inicio no hace parpadear las portadas.
+  useLayoutEffect(() => {
+    const el = imgRef.current
+    if (url && (seenUrls.has(url) || (el && el.complete && el.naturalWidth > 0))) {
+      seenUrls.add(url)
+      setLoaded(true)
+    } else {
+      setLoaded(false)
+    }
+  }, [url])
 
   if (!src || failed) {
     return <div className={`cover cover-empty ${className}`} style={style}><Music2 size={(size || 120) / 3.2} /></div>
@@ -28,12 +44,16 @@ export function Cover({ src, size, className = '', alt = '', sharp = true }: Pro
   return (
     <div className={`cover ${loaded ? 'is-loaded' : ''} ${className}`} style={style}>
       <img
+        ref={imgRef}
         src={url}
         alt={alt}
         loading="lazy"
         decoding="async"
         draggable={false}
-        onLoad={() => setLoaded(true)}
+        onLoad={() => {
+          if (url) { if (seenUrls.size > 4000) seenUrls.clear(); seenUrls.add(url) }
+          setLoaded(true)
+        }}
         onError={() => setFailed(true)}
       />
     </div>

@@ -42,8 +42,9 @@ export default function HomeView({ recent, favorites, playlists, country }: Prop
   const playlistSongs = useMemo(() => playlists.flatMap((p) => p.tracks), [playlists])
 
   // La clave cambia cuando cambian tus artistas principales, no con cada canción.
+  // Se ordenan los nombres: que dos artistas se crucen de puesto no debe rehacer el feed.
   const key = useMemo(
-    () => `${country}|${profile(favorites, recent, playlistSongs).slice(0, 6).map((s) => s.name).join(',')}`,
+    () => `${country}|${profile(favorites, recent, playlistSongs).slice(0, 6).map((s) => s.name).sort().join(',')}`,
     [favorites, recent, playlistSongs, country],
   )
   const fresh = !!feedCache && feedCache.key === key && Date.now() - feedCache.at < FEED_TTL
@@ -63,21 +64,42 @@ export default function HomeView({ recent, favorites, playlists, country }: Prop
   const stalledAt = useRef(0)
   const sentinel = useRef<HTMLDivElement>(null)
 
-  // Tus artistas principales cambiaron: se rehace el feed.
+  // Tus artistas principales cambiaron: se rehace el feed SIN vaciar el actual.
+  // Un "me gusta" o cambiar de canción no debe parpadear el inicio entero: el
+  // feed nuevo se muestra cuando ya tiene contenido, de golpe.
   useEffect(() => {
     if (feedCache && feedCache.key === key && feedCache.engine === engine.current) return
     if (feedCache && feedCache.key !== key) {
-      engine.current = new FeedEngine(favorites, recent, country, playlistSongs)
-      setSections([])
+      const owner = new FeedEngine(favorites, recent, country, playlistSongs)
+      engine.current = owner
+      owner.next(3).then((first) => {
+        if (owner === engine.current && first.length) startTransition(() => setSections(first))
+      }).catch(() => {})
     }
     feedCache = { key, at: Date.now(), engine: engine.current!, sections: [] }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key])
 
+  const diskTimer = useRef<number | undefined>(undefined)
   useEffect(() => {
     if (feedCache && feedCache.engine === engine.current) feedCache.sections = sections
-    if (sections.length) writeDisk(key, sections)
+    if (!sections.length) return
+    // Escritura aplazada: guardar en disco cada tanda interrumpía el scroll.
+    clearTimeout(diskTimer.current)
+    diskTimer.current = window.setTimeout(() => writeDisk(key, sections), 500)
   }, [sections, key])
+
+  // La barra de búsqueda pegada arriba: al llegar al borde deja un margen y
+  // cubre el contenido que pasa por detrás (clase .stuck).
+  const topRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const sc = document.querySelector('.scroller')
+    if (!sc) return
+    const on = () => topRef.current?.classList.toggle('stuck', sc.scrollTop > 16)
+    on()
+    sc.addEventListener('scroll', on, { passive: true })
+    return () => sc.removeEventListener('scroll', on)
+  }, [])
 
   // Precarga en segundo plano lo más probable de escuchar: así suena al instante.
   useEffect(() => {
@@ -149,7 +171,7 @@ export default function HomeView({ recent, favorites, playlists, country }: Prop
 
   return (
     <div className={`page home ${searching ? 'isSearching' : ''}`}>
-      <header className="homeTop">
+      <header className="homeTop" ref={topRef}>
         <HomeSearch query={query} onQuery={setQuery} country={country} />
       </header>
 

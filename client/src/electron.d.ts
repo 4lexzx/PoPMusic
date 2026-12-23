@@ -26,8 +26,8 @@ export type RemoteCommand = 'toggle' | 'next' | 'prev' | 'like'
 declare global {
   interface Window {
     popApi?: {
-      resolveAudio: (artist: string, title: string, fresh?: boolean) => Promise<string | null>
-      prefetchAudio?: (artist: string, title: string, priority?: PrefetchPriority) => void
+      resolveAudio: (artist: string, title: string, fresh?: boolean, priority?: PrefetchPriority | 'play', durationMs?: number) => Promise<string | null>
+      prefetchAudio?: (artist: string, title: string, priority?: PrefetchPriority, durationMs?: number) => void
       debug: (msg: string) => void
       deezer?: (apiPath: string) => Promise<any>
       netease?: (apiPath: string) => Promise<any>

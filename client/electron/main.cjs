@@ -1,10 +1,12 @@
 const { app, BrowserWindow, ipcMain, shell, session, screen, globalShortcut } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
-const { resolveAudio, ytdlpBinary } = require('./audio.cjs')
+const { resolveAudio, ytdlpBinary, setLog } = require('./audio.cjs')
 const { importLink } = require('./importer.cjs')
 const overlay = require('./overlay.cjs')
 const updater = require('./updater.cjs')
+// Los tiempos de yt-dlp quedan en audio-debug.log, junto a los de la interfaz.
+setLog(debug)
 
 function debug(msg) {
   try {
@@ -162,8 +164,8 @@ app.whenReady().then(() => {
     }
   })
   // Precarga sin esperar respuesta (al pasar el ratón, siguiente de la cola…).
-  ipcMain.on('prefetch-audio', (_event, artist, title, priority) => {
-    resolveAudio(artist, title, { priority: priority || 'hover' }).catch(() => null)
+  ipcMain.on('prefetch-audio', (_event, artist, title, priority, durationMs) => {
+    resolveAudio(artist, title, { priority: priority || 'hover', durationMs }).catch(() => null)
   })
 
   overlay.registerIpc()

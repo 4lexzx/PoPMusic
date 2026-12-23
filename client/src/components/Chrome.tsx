@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { Home, Search, Library, Settings as Gear, Minus, Square, Copy, X } from '../icons'
 import type { Track } from '../types'
 import type { Playlist } from '../store'
@@ -11,7 +11,7 @@ const isElectron = !!window.popApi?.windowAction
 if (isElectron) document.documentElement.classList.add('electron')
 
 /** Controles de ventana propios (la ventana no tiene marco del sistema). */
-export function WindowControls() {
+export const WindowControls = memo(function WindowControls() {
   const [max, setMax] = useState(false)
   const api = window.popApi
   useEffect(() => api?.onWindowState?.((s) => setMax(s.maximized)), [api])
@@ -26,7 +26,7 @@ export function WindowControls() {
       <button className="close" onClick={() => api.windowAction!('close')} title="Cerrar"><X size={14} /></button>
     </div>
   )
-}
+})
 
 type Edge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw'
 const EDGES: Edge[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']
@@ -71,7 +71,7 @@ export function ResizeEdges() {
   )
 }
 
-export function Sidebar({ route, favorites, playlists }: { route: Route; favorites: Track[]; playlists: Playlist[] }) {
+export const Sidebar = memo(function Sidebar({ route, favorites, playlists }: { route: Route; favorites: Track[]; playlists: Playlist[] }) {
   const app = useApp()
   const is = (...names: Route['name'][]) => names.includes(route.name)
   const items: [Route['name'], string, typeof Home, boolean][] = [
@@ -106,7 +106,7 @@ export function Sidebar({ route, favorites, playlists }: { route: Route; favorit
       </button>
     </aside>
   )
-}
+})
 
 export function QueuePanel({ tracks, index, onPlay, onRemove, onClear, onClose }: {
   tracks: Track[]; index: number; onPlay: (i: number) => void; onRemove: (i: number) => void
@@ -153,7 +153,7 @@ function QueueItem({ track, active, onClick, onRemove }: { track: Track; active?
   )
 }
 
-export function Toasts({ items }: { items: { id: number; title: string; detail?: string }[] }) {
+export const Toasts = memo(function Toasts({ items }: { items: { id: number; title: string; detail?: string }[] }) {
   return (
     <div className="toasts">
       {items.map((t) => (
@@ -161,4 +161,4 @@ export function Toasts({ items }: { items: { id: number; title: string; detail?:
       ))}
     </div>
   )
-}
+})

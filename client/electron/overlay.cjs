@@ -5,7 +5,7 @@
  */
 const { BrowserWindow, ipcMain, screen } = require('electron')
 
-const SIZE = { width: 360, height: 64 }
+const SIZE = { width: 328, height: 54 }
 const MARGIN = 18
 
 let deps = null

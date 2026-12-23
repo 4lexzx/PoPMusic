@@ -63,13 +63,13 @@ export function useApp(): AppActions {
 }
 
 /**
- * Precarga al pasar el ratón: si el puntero se queda 220 ms sobre una canción,
+ * Precarga al pasar el ratón: si el puntero se queda 120 ms sobre una canción,
  * su audio se resuelve en segundo plano y al hacer clic suena al instante.
  */
 let hoverTimer = 0
 export function hoverIntent(app: AppActions, track: Track | undefined) {
   window.clearTimeout(hoverTimer)
-  if (track) hoverTimer = window.setTimeout(() => app.prefetch(track, 'hover'), 220)
+  if (track) hoverTimer = window.setTimeout(() => app.prefetch(track, 'hover'), 120)
 }
 export function hoverCancel() { window.clearTimeout(hoverTimer) }
 

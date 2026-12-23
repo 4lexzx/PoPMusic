@@ -141,7 +141,7 @@ export default function PlayerBar(p: Props) {
           <div className="pcMeta noScrub swapIn" key={p.track?.id || "none"}>
             <span className="pcTitle">
               {p.track?.title || 'Nada sonando'}
-              {p.preview && <b className="previewTag" title="Fragmento de 30 s: la canción completa solo suena en la app de escritorio">Vista previa</b>}
+              {p.preview && <b className="previewTag" title="Fragmento de 30 s: en la app de escritorio suena la canción completa">Vista previa</b>}
             </span>
             <button
               className="pcArtist link"

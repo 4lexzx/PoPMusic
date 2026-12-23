@@ -76,7 +76,7 @@ export default function App() {
 
   /** Pide a yt-dlp la canción por adelantado para que suene al instante. */
   const prefetch = useCallback((t: Track, priority: PrefetchPriority = 'hover') => {
-    window.popApi?.prefetchAudio?.(t.artists, t.title, priority)
+    window.popApi?.prefetchAudio?.(t.artists, t.title, priority, t.durationMs || 0)
   }, [])
 
   useEffect(() => saveLibrary(library), [library])
@@ -103,29 +103,44 @@ export default function App() {
     }
   }, [settings.outputDevice])
 
-  // Precarga la siguiente canción en cuanto la actual ya suena (no a la vez,
-  // para que dos yt-dlp no se frenen entre sí): así el salto es inmediato.
+  // Precarga las siguientes mientras la actual suena: cuanto antes empiezan a
+  // resolverse, más probable es que el clic venga con la URL ya lista (sin esa
+  // espera el clic paga los ~5 s que tarda yt-dlp).
   useEffect(() => {
-    const upcoming = queue.tracks.slice(queue.index + 1, queue.index + 3)
-    if (!upcoming.length || resolving) return
-    const timer = setTimeout(() => upcoming.forEach((t) => prefetch(t, 'next')), 300)
+    const upcoming = queue.tracks.slice(queue.index + 1, queue.index + 7)
+    if (!upcoming.length) return
+    const token = loadTokenRef.current
+    let alive = true
+    const timer = setTimeout(() => upcoming.forEach((t, i) => prefetch(t, i === 0 ? 'next' : 'idle')), 60)
     // La siguiente se deja ya cargada en el reproductor de reserva: al pasar
     // suena al instante, sin esperar a que YouTube empiece a enviar audio.
     const next = upcoming[0]
-    let alive = true
     const buffer = setTimeout(async () => {
       if (!hasFullAudio || preloaded.current?.id === next.id) return
-      const url = await resolveAudio(next.artists, next.title)
+      const url = await resolveAudio(next.artists, next.title, false, 'next', next.durationMs || 0)
       const idx = 1 - activeRef.current
       const spare = audioEls.current[idx]
       if (!alive || !url || !spare) return
+      // Si mientras resolvía empezó a sonar otra cosa, se descarta.
+      if (token !== loadTokenRef.current || resolvingRef.current) return
       spare.preload = 'auto'
       spare.src = url
       spare.load()
       preloaded.current = { id: next.id, idx }
-    }, 1500)
+    }, playing ? 350 : 2500)
     return () => { alive = false; clearTimeout(timer); clearTimeout(buffer) }
-  }, [queue.index, queue.tracks, resolving, prefetch])
+  }, [queue.index, queue.tracks, resolving, playing, prefetch])
+
+  // Al arrancar: las URLs de YouTube caducan a las ~5 h, así que se vuelve a
+  // resolver la cabeza de la cola para que el primer clic sea inmediato.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      queue.tracks.slice(queue.index, queue.index + 5)
+        .forEach((tr, i) => prefetch(tr, i === 0 ? 'next' : 'idle'))
+    }, 900)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // ----- superposición y cartel multimedia de Windows -----
   useEffect(() => {
@@ -145,7 +160,9 @@ export default function App() {
     const audio = audioRef.current
     audio?.addEventListener('seeked', send)
     return () => audio?.removeEventListener('seeked', send)
-  }, [current, playing, durationMs])
+    // `library.favorites` también: si cambia un "me gusta" (desde la app o
+    // desde la píldora flotante), la píldora tiene que volver a marcarlo.
+  }, [current, playing, durationMs, library.favorites])
 
   // Teclas multimedia, auriculares y pantalla de bloqueo de Windows.
   useEffect(() => {
@@ -197,12 +214,66 @@ export default function App() {
     step()
   }, [])
 
+  /** Carga `src` en un reproductor y espera a que tenga datos para sonar sin cortes. */
+  const loadInto = useCallback((el: HTMLAudioElement, src: string): Promise<boolean> => {
+    if (el.getAttribute('src') === src && el.readyState >= 3) return Promise.resolve(true)
+    el.src = src
+    el.preload = 'auto'
+    el.volume = 0
+    el.load()
+    return new Promise((resolve) => {
+      let done = false
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const finish = (ok: boolean) => {
+        if (done) return
+        done = true
+        clearTimeout(timer)
+        el.removeEventListener('canplay', onCan)
+        el.removeEventListener('error', onErr)
+        resolve(ok)
+      }
+      const onCan = () => finish(true)
+      const onErr = () => finish(false)
+      el.addEventListener('canplay', onCan)
+      el.addEventListener('error', onErr)
+      timer = setTimeout(() => finish(el.readyState >= 3), 6000)
+    })
+  }, [])
+
+  /**
+   * Cambia al reproductor de reserva (con la misma canción ya cargada) guardando
+   * la posición: el fragmento de relleno pasa a la canción completa sin cortar
+   * y sin volver a empezar.
+   */
+  const swapToSpare = useCallback((dest: HTMLAudioElement, fromMs: number, andPlay = true) => {
+    const idx = audioEls.current.indexOf(dest)
+    if (idx < 0) return false
+    const old = audioRef.current
+    if (fromMs > 400) { try { dest.currentTime = fromMs / 1000 } catch { /* sin posición */ } }
+    // El reproductor que sonaba queda libre para la siguiente precarga.
+    if (old) { old.pause(); old.removeAttribute('src'); old.load() }
+    activeRef.current = idx
+    audioRef.current = dest
+    setActive(idx)
+    dest.volume = settings.volume
+    if (Number.isFinite(dest.duration) && dest.duration > 0) setDurationMs(dest.duration * 1000)
+    setPreview(false)
+    if (andPlay) void dest.play().then(() => setPlaying(true)).catch(() => setPlaying(false))
+    else setPlaying(false)
+    return true
+  }, [settings.volume])
+
   const loadTrack = useCallback(async (track: Track, autoplay = true) => {
     const token = ++loadTokenRef.current
     const alive = () => token === loadTokenRef.current
+    const t0 = performance.now()
+    const mark = (what: string) =>
+      window.popApi?.debug(`play ${Math.round(performance.now() - t0)} ms · ${what} · ${track.title}`)
     setProgress(0)
     setDurationMs(track.durationMs || 0)
     setLibrary((prev) => upsertRecent(prev, track))
+
+    // 1) Ya está preparada en el otro reproductor: suena al instante.
     const pre = preloaded.current
     preloaded.current = null
     const spare = pre && pre.id === track.id && pre.idx !== activeRef.current ? audioEls.current[pre.idx] : null
@@ -215,18 +286,19 @@ export default function App() {
       spare.volume = settings.volume
       spare.currentTime = 0
       setResolving(false)
+      resolvingRef.current = false
       setPreview(false)
       if (Number.isFinite(spare.duration) && spare.duration > 0) setDurationMs(spare.duration * 1000)
-      if (autoplay) { try { await spare.play(); setPlaying(true) } catch { /* se reintenta abajo */ } }
-      if (!spare.paused || !autoplay) return
+      if (autoplay) { try { await spare.play(); setPlaying(true) } catch (e) { if (alive()) setPlaying(false) } }
+      if (!spare.paused || !autoplay) { mark('sonó desde la reserva'); return }
     }
+
     const audio = audioRef.current
     if (!audio) return
-    // El de reserva tenía otra canción: se descarta para no cargar de más.
-    const other = audioEls.current[1 - activeRef.current]
-    if (other && other.src && !spare) { other.removeAttribute('src'); other.load() }
-    audio.pause()
+    const wasPlaying = !audio.paused
+    // Mientras se resuelve NO se corta lo que esté sonando: así nunca hay silencio.
     setResolving(true)
+    resolvingRef.current = true
     setPreview(false)
 
     const start = async (src: string, isPreview: boolean) => {
@@ -242,36 +314,55 @@ export default function App() {
       const clip = track.previewUrl || (await fetchPreview(track.title, track.artists))
       if (!alive()) return
       setResolving(false)
+      resolvingRef.current = false
+      audio.pause()
+      setPlaying(false)
       if (clip) await start(clip, true).catch(() => {})
       else toast('No se encontró audio', track.title)
       return
     }
 
-    // Canción completa con yt-dlp (~7-9 s). Solo si tarda más de 10 s suena el
-    // fragmento de relleno; al llegar la completa se empieza desde el principio.
-    const fullJob = resolveAudio(track.artists, track.title)
-    const filler = setTimeout(async () => {
-      if (!alive()) return
-      const clip = track.previewUrl || (await fetchPreview(track.title, track.artists))
-      if (clip && alive() && resolvingRef.current) await start(clip, true).catch(() => {})
-    }, 10000)
-
-    let full = await fullJob
-    clearTimeout(filler)
+    // Canción completa con yt-dlp (~5-6 s si no estaba resuelta; al instante si
+    // la precargaron). NO hay fragmento de "vista previa": la canción suena
+    // entera y de corrido, desde el principio hasta el final.
+    let full = await resolveAudio(track.artists, track.title, false, 'play', track.durationMs || 0)
     if (!alive()) return
-    if (!full) full = await resolveAudio(track.artists, track.title, true)
+    if (!full) full = await resolveAudio(track.artists, track.title, true, 'play', track.durationMs || 0)
     if (!alive()) return
+    resolvingRef.current = false
     setResolving(false)
     if (!full) {
+      if (wasPlaying) { audio.pause(); setPlaying(false) }
+      mark('sin URL')
       toast('No se encontró la canción completa', track.title)
       return
     }
+
+    // Si hay otra canción sonando, la nueva se prepara en el otro reproductor
+    // y se cambia de golpe cuando ya tiene datos (sin corte ni silencio).
+    const dest = audioEls.current[1 - activeRef.current]
+    if (dest && wasPlaying && audioRef.current === audio && !audio.paused) {
+      const held = preloaded.current as { id: string; idx: number } | null
+      if (held && held.idx === audioEls.current.indexOf(dest)) preloaded.current = null
+      const ready = await loadInto(dest, full)
+      if (!alive()) return
+      if (ready && audioRef.current === audio && swapToSpare(dest, 0, autoplay)) {
+        mark('sonando la completa · cambio sin corte')
+        return
+      }
+      if (dest.getAttribute('src')) { dest.removeAttribute('src'); dest.load() }
+    }
+
+    audio.pause()
     try {
       await start(full, false)
+      if (!alive()) return
+      mark('sonando la completa')
     } catch (e) {
-      window.popApi?.debug(`fallo al reproducir: ${String(e instanceof Error ? e.message : e)}`)
+      // Un clic nuevo ya pausó este reproductor: no es un fallo real.
+      if (alive()) window.popApi?.debug(`fallo al reproducir: ${String(e instanceof Error ? e.message : e)}`)
     }
-  }, [settings.volume, toast])
+  }, [settings.volume, toast, loadInto, swapToSpare])
 
   const playAt = useCallback((index: number, tracks?: Track[]) => {
     const list = tracks || queue.tracks

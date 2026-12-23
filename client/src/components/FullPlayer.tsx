@@ -255,6 +255,10 @@ const Lyrics = memo(function Lyrics({ lines, loading, getTime, offset, synced, s
             if (sp && sp.dataset.p !== p.toFixed(3)) {
               sp.dataset.p = p.toFixed(3)
               sp.style.setProperty('--wp', p.toFixed(3))
+              // Rebote: pulso que sube y baja dentro de la palabra (mismo reloj
+              // que el karaoke, para que vaya justo con la música).
+              const bh = p > 0 && p < 1 ? Math.sin(Math.PI * Math.min(1, p / 0.7)) : 0
+              sp.style.setProperty('--bh', bh.toFixed(3))
               sp.classList.toggle('sung', p >= 1)
               sp.classList.toggle('singing', p > 0 && p < 1)
             }
@@ -262,7 +266,8 @@ const Lyrics = memo(function Lyrics({ lines, loading, getTime, offset, synced, s
           // La línea anterior queda completa al pasar a la siguiente.
           if (lastWordsLine !== idx && lastWordsLine >= 0) {
             refs.current[lastWordsLine]?.querySelectorAll<HTMLElement>('.w').forEach((sp) => {
-              sp.style.setProperty('--wp', '1'); sp.dataset.p = '1'; sp.classList.add('sung'); sp.classList.remove('singing')
+              sp.style.setProperty('--wp', '1'); sp.style.setProperty('--bh', '0')
+              sp.dataset.p = '1'; sp.classList.add('sung'); sp.classList.remove('singing')
             })
           }
           lastWordsLine = idx

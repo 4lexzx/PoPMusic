@@ -7,9 +7,9 @@ const listen = (channel) => (cb) => {
 }
 
 contextBridge.exposeInMainWorld('popApi', {
-  resolveAudio: (artist, title, fresh) =>
-    ipcRenderer.invoke('resolve-audio', artist, title, { fresh: !!fresh, priority: 'play' }),
-  prefetchAudio: (artist, title, priority) => ipcRenderer.send('prefetch-audio', artist, title, priority),
+  resolveAudio: (artist, title, fresh, priority, durationMs) =>
+    ipcRenderer.invoke('resolve-audio', artist, title, { fresh: !!fresh, priority: priority || 'play', durationMs: durationMs || 0 }),
+  prefetchAudio: (artist, title, priority, durationMs) => ipcRenderer.send('prefetch-audio', artist, title, priority, durationMs || 0),
   debug: (msg) => ipcRenderer.send('debug', msg),
   deezer: (apiPath) => ipcRenderer.invoke('deezer', apiPath),
   netease: (apiPath) => ipcRenderer.invoke('netease', apiPath),

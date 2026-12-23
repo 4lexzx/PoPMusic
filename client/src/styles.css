@@ -36,6 +36,11 @@
   --line: rgba(var(--fg), 0.09);
   --glass: rgba(var(--panel), 0.55);
   --glass-blur: blur(28px) saturate(165%);
+  /* Superficie SÓLIDA elevada (campos y botones): siempre visible, nunca
+     traslúcida. Sale del mismo color del panel más un toque de color de texto,
+     así funciona igual en tema oscuro y claro. */
+  --surface-2: rgb(var(--panel));
+  --surface-2: color-mix(in srgb, rgb(var(--panel)) 85%, rgb(var(--fg)));
   --danger: #ff7b7b;
 }
 .light { --danger: #c43d3d; }
@@ -68,7 +73,7 @@ img { display: block; }
 
 .spin { animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
-@keyframes rise { from { opacity: 0; transform: translateY(6px); filter: blur(4px); } to { opacity: 1; transform: none; filter: none; } }
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 .reduceMotion *, .reduceMotion *::before, .reduceMotion *::after {
   animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important;
@@ -154,7 +159,7 @@ html:not(.maximized) .app { border-radius: 12px; overflow: hidden; }
 .dragBar { position: fixed; top: 0; left: var(--rail); right: 150px; height: 40px; -webkit-app-region: drag; z-index: 5; }
 .winControls {
   position: fixed; top: 10px; right: 10px; z-index: 60; display: flex; gap: 2px; padding: 3px;
-  border-radius: 12px; background: var(--glass); backdrop-filter: var(--glass-blur); border: 1px solid var(--line);
+  border-radius: 12px; background: var(--surface-2); backdrop-filter: var(--glass-blur); border: 1px solid var(--line);
   -webkit-app-region: no-drag;
 }
 .winControls button { width: 34px; height: 28px; display: grid; place-items: center; border-radius: 9px; color: var(--t2); }
@@ -334,7 +339,7 @@ html:not(.maximized) .app { border-radius: 12px; overflow: hidden; }
 .searchHero { position: sticky; top: 0; z-index: 4; padding: 10px 0 14px; margin: -10px 0 8px; }
 .searchField {
   display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 12px 0 18px; max-width: 640px;
-  border-radius: 16px; background: var(--glass); backdrop-filter: var(--glass-blur); border: 1px solid var(--line);
+  border-radius: 16px; background: var(--surface-2); backdrop-filter: var(--glass-blur); border: 1px solid var(--line);
   color: var(--t2); transition: border-color 0.2s, box-shadow 0.2s; -webkit-app-region: no-drag;
 }
 .searchField:focus-within { border-color: rgba(var(--fg), 0.28); box-shadow: 0 0 0 4px rgba(var(--fg), 0.05); }
@@ -773,7 +778,15 @@ button, input, select, label, a, [role="button"], .trackRow, .card, .quickTile, 
 .winControls button { width: 32px; height: 26px; border-radius: 8px; }
 .backBtn { position: sticky; top: 0; z-index: 9; margin: 0 0 -34px; width: 34px; height: 34px; font-size: 22px; }
 .page { padding-top: 0; }
-.home .homeTop { position: sticky; top: -14px; z-index: 8; padding: 0 130px 12px; margin: 0 0 4px; }
+/* Pegada arriba: deja 12 px de aire bajo el campo (mismo sitio que al inicio)
+   y cubre lo que pasa por detrás con el color sólido del panel. */
+.home .homeTop { position: sticky; top: 0; z-index: 8; padding: 12px 130px 12px; margin: -12px 0 4px; }
+.home .homeTop.stuck::before {
+  content: ''; position: absolute; z-index: -1; top: -16px; bottom: -6px;
+  left: 50%; transform: translateX(-50%); width: 100vw; pointer-events: none;
+  background: rgb(var(--panel));
+  box-shadow: 0 12px 22px -18px rgba(0, 0, 0, 0.85);
+}
 .page:not(.home) > .pageHead { padding-top: 8px; }
 .entity .entityHead { padding-top: 10px; }
 .search .searchHero { top: -14px; padding-top: 0; margin-top: 0; padding-right: 130px; }
@@ -842,7 +855,7 @@ html:not(.electron) .resize, html.maximized .resize { display: none; }
 /* =========================== Superposición (ventana aparte) =========================== */
 html.overlayRoot, html.overlayRoot body, html.overlayRoot #root { background: transparent !important; overflow: hidden; height: 100%; }
 .pill {
-  height: 100vh; display: flex; align-items: center; gap: 10px; padding: 0 8px 0 7px; border-radius: 999px;
+  height: 100vh; display: flex; align-items: center; gap: 8px; padding: 0 7px 0 6px; border-radius: 999px;
   background: rgba(16, 16, 20, 0.9); border: 1px solid rgba(255, 255, 255, 0.1); color: #fff;
   -webkit-app-region: drag; user-select: none;
   transition: opacity 0.14s var(--ease), transform 0.2s var(--ease);
@@ -851,23 +864,23 @@ html.overlayRoot, html.overlayRoot body, html.overlayRoot #root { background: tr
 @keyframes pillIn { from { opacity: 0; transform: translateY(-10px) scale(0.96); } }
 .pill.out { opacity: 0; transform: translateY(-8px) scale(0.97); }
 .pill button { -webkit-app-region: no-drag; }
-.pillArt { position: relative; width: 48px; height: 48px; flex-shrink: 0; display: grid; place-items: center; }
-.pillArt img { width: 38px; height: 38px; border-radius: 50%; object-fit: cover; }
+.pillArt { position: relative; width: 40px; height: 40px; flex-shrink: 0; display: grid; place-items: center; }
+.pillArt img { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; }
 .pillRing { position: absolute; inset: 0; transform: rotate(-90deg); }
 .pillRing circle { fill: none; stroke-width: 2.5; }
 .pillRing .track { stroke: rgba(255, 255, 255, 0.14); }
 .pillRing .bar { stroke: #fff; stroke-linecap: round; }
 .pillMeta { display: grid; min-width: 0; flex: 1; }
-.pillMeta strong { font-size: 13px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pillMeta span { font-size: 11.5px; color: rgba(255, 255, 255, 0.6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pillMeta strong { font-size: 12.5px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pillMeta span { font-size: 11px; color: rgba(255, 255, 255, 0.6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pillControls { display: flex; align-items: center; gap: 2px; }
-.pillControls button { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; color: rgba(255, 255, 255, 0.85); transition: background 0.15s, transform 0.15s var(--ease); }
+.pillControls button { width: 31px; height: 31px; display: grid; place-items: center; border-radius: 50%; color: rgba(255, 255, 255, 0.85); transition: background 0.15s, transform 0.15s var(--ease); }
 .pillControls button:hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
 .pillControls button:active { transform: scale(0.9); }
-.pillControls .pillPlay { width: 36px; height: 36px; background: #fff; color: #111; }
+.pillControls .pillPlay { width: 35px; height: 35px; background: #fff; color: #111; }
 .pillControls .pillPlay:hover { background: #fff; color: #111; transform: scale(1.05); }
 .pillControls .on { color: #fff; }
-.pillControls .pillClose { width: 24px; height: 24px; color: rgba(255, 255, 255, 0.45); }
+.pillControls .pillClose { width: 20px; height: 20px; color: rgba(255, 255, 255, 0.45); }
 
 /* =========================================================================
    v0.5 · Barra lateral como módulo propio, acceso rápido compacto y letras.
@@ -974,23 +987,29 @@ html.overlayRoot, html.overlayRoot body, html.overlayRoot #root { background: tr
 }
 .fx-karaoke .lyric.now .w.singing { transform: translateY(calc((1 - var(--wp, 0)) * -1.5px)); }
 
-/* Brillo: se enciende y brilla más cuanto más se sostiene */
-.fx-glow .lyric.now .w { color: rgba(255, 255, 255, 0.36); transition: color 0.22s ease, text-shadow 0.4s ease; }
+/* Brillo: se enciende y brilla más cuanto más se sostiene (el brillo lo mueve
+   el reloj de la letra, fotograma a fotograma: sin transición que lo atrase). */
+.fx-glow .lyric.now .w { color: rgba(255, 255, 255, 0.36); transition: color 0.18s ease; }
 .fx-glow .lyric.now .w.sung { color: #fff; text-shadow: 0 0 14px rgba(255, 255, 255, 0.25); }
 .fx-glow .lyric.now .w.singing { color: #fff; text-shadow: 0 0 calc(10px + var(--wp, 0) * 18px) rgba(255, 255, 255, calc(0.35 + var(--wp, 0) * 0.5)); }
 .fx-glow .lyric.now { filter: none !important; }
 
-/* Rebote: cada palabra salta al empezar a cantarse */
+/* Rebote: la palabra sube y baja siguiendo el reloj de la letra (--bh), igual
+   que el karaoke. Antes era una animación CSS de 0,42 s que se cortaba en
+   seco al terminar la palabra y se veía a tirones. */
 .fx-bounce .lyric.now .w { color: rgba(255, 255, 255, 0.36); transition: color 0.15s ease; }
 .fx-bounce .lyric.now .w.singing, .fx-bounce .lyric.now .w.sung { color: #fff; }
-.fx-bounce .lyric.now .w.singing { animation: wordBounce 0.42s cubic-bezier(0.34, 1.56, 0.64, 1); }
-@keyframes wordBounce { 0% { transform: translateY(0) scale(1); } 40% { transform: translateY(-7px) scale(1.08); } 100% { transform: translateY(0) scale(1); } }
+.fx-bounce .lyric.now .w {
+  transform: translateY(calc(var(--bh, 0) * -7px)) scale(calc(1 + var(--bh, 0) * 0.08));
+}
+.fx-bounce .lyric.now .w.singing { will-change: transform; }
 
-/* Aparecer: las palabras salen de la nada al cantarse */
-.fx-fade .lyric.now .w { color: #fff; transition: opacity 0.35s ease, filter 0.35s ease, transform 0.35s var(--ease); }
-.fx-fade .lyric.now .w:not(.sung):not(.singing) { opacity: 0.12; filter: blur(4px); transform: translateY(4px); }
+/* Aparecer: las palabras salen de la nada al cantarse (opacidad y desplazamiento;
+   el desenfoque por palabra era caro y se notaba al tirones). */
+.fx-fade .lyric.now .w { color: #fff; transition: opacity 0.25s ease, transform 0.25s var(--ease); }
+.fx-fade .lyric.now .w:not(.sung):not(.singing) { opacity: 0.14; transform: translateY(4px); }
 
-.reduceMotion .fx-bounce .lyric.now .w.singing { animation: none; }
+.reduceMotion .fx-bounce .lyric.now .w { transform: none; }
 
 /* =========================== v0.7 · Collage como Liner =========================== */
 .collage { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 1.5px; background: rgba(var(--fg), 0.08); }
@@ -1090,8 +1109,9 @@ html.overlayRoot, html.overlayRoot body, html.overlayRoot #root { background: tr
 .light .stage, .light .rail, .light .playerCard { background: rgb(var(--panel)); }
 .glassBtn, .btnGlass, .winControls, .searchField, .fxBtn, .offsetPill, .chip, .segGroup, .rail nav, .railPins,
 .listPanel, .setPanel, .queuePanel, .toast { backdrop-filter: none !important; }
-.glassBtn, .winControls, .fxBtn, .offsetPill { background: rgba(var(--fg), 0.08); }
-.searchField { background: rgba(var(--fg), 0.06); }
+/* Sólido (no 8%/6% de blanco, que a veces no se veía sobre el fondo negro). */
+.glassBtn, .winControls, .fxBtn, .offsetPill { background: var(--surface-2); }
+.searchField { background: var(--surface-2); }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .card:hover .cardArt .cover img { transform: none; }
 
@@ -1121,7 +1141,7 @@ html.overlayRoot, html.overlayRoot body, html.overlayRoot #root { background: tr
 .fpBackdrop { animation: none !important; inset: -8%; filter: blur(60px) saturate(1.35); transform: none; }
 .fpShade { background: rgba(0, 0, 0, 0.55); }
 .fpTop { right: 12px; }
-.fpTop .winControls { position: static; margin-left: 6px; background: rgba(255, 255, 255, 0.1); border-color: rgba(255, 255, 255, 0.12); }
+.fpTop .winControls { position: static; margin-left: 6px; background: var(--surface-2); border-color: rgba(255, 255, 255, 0.16); }
 .fpTop .fxPicker { margin-left: auto; }
 
 /* Superposición en negro */
