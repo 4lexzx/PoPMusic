@@ -1,5 +1,9 @@
 package com.popmusic.app.ui.components
 
+import com.popmusic.app.ui.components.MusicLoader
+import com.popmusic.app.ui.screens.player.rememberCoverAccent
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.Orientation
@@ -40,7 +44,6 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -120,7 +123,21 @@ fun MiniPlayer(
     // lente líquida solo al activar el ajuste (la mini forma parte de la
     // barra de navegación).
     val pillShape = RoundedCornerShape(50)
+    val lift = remember { Animatable(0f) }
+    val open by rememberUpdatedState(onClick)
     val pillModifier = Modifier
+        // Subirlo con el dedo abre el reproductor.
+        .graphicsLayer { translationY = lift.value }
+        .draggable(
+            orientation = Orientation.Vertical,
+            state = rememberDraggableState { delta ->
+                scope.launch { lift.snapTo((lift.value + delta * 0.6f).coerceIn(-thresholdPx, 0f)) }
+            },
+            onDragStopped = { velocity -> scope.launch {
+                if (lift.value < -thresholdPx * 0.35f || (velocity < -700f && lift.value < 0f)) open()
+                lift.animateTo(0f, returnSpec)
+            } },
+        )
         .widthIn(max = 340.dp)
         .height(if (compact) 56.dp else 64.dp)
         .draggable(
@@ -143,7 +160,9 @@ fun MiniPlayer(
                 dragTarget = 0f
             } },
         )
+    val accent by rememberCoverAccent(artworkUrl)
     val pillContent: @Composable BoxScope.() -> Unit = {
+        LiquidProgress(durationMs, positionProvider, isPlaying, accent, Modifier.matchParentSize())
         Row(
             modifier = Modifier
                 .fillMaxSize()
@@ -156,11 +175,11 @@ fun MiniPlayer(
                 .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-                MiniProgressThumbnail(
-                    artworkUrl = artworkUrl,
-                    durationMs = durationMs,
-                    positionProvider = positionProvider,
-                    compact = compact,
+                Artwork(
+                    url = artworkUrl,
+                    modifier = Modifier.size(if (compact) 40.dp else 48.dp),
+                    cornerRadius = 24.dp,
+                    iconSize = 18.dp,
                 )
                 Spacer(Modifier.width(12.dp))
                 Column(
@@ -218,87 +237,10 @@ fun MiniPlayer(
         } else {
             Box(
                 modifier = pillModifier
-                    .background(Surface3, pillShape)
-                    .border(1.dp, Faint.copy(alpha = 0.30f), pillShape),
+                    .solidPanel(pillShape),
             ) {
                 pillContent()
             }
-        }
-    }
-}
-
-@Composable
-private fun MiniProgressThumbnail(
-    artworkUrl: String?,
-    durationMs: Long,
-    positionProvider: () -> Long,
-    compact: Boolean,
-) {
-    val currentPosition by rememberUpdatedState(positionProvider)
-    var progress by remember { mutableFloatStateOf(0f) }
-
-    LaunchedEffect(durationMs) {
-        while (true) {
-            progress = if (durationMs > 0L) {
-                (currentPosition().toFloat() / durationMs).coerceIn(0f, 1f)
-            } else {
-                0f
-            }
-            delay(250)
-        }
-    }
-
-    val ringSize = if (compact) 40.dp else 48.dp
-    val innerSize = if (compact) 32.dp else 40.dp
-
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .size(ringSize)
-            .drawWithContent {
-                drawContent()
-
-                val stroke = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
-                val diameter = size.minDimension
-                val topLeft = Offset(
-                    (size.width - diameter) / 2f,
-                    (size.height - diameter) / 2f,
-                )
-                val arcSize = Size(diameter, diameter)
-
-                drawArc(
-                    color = Ink.copy(alpha = 0.2f),
-                    startAngle = 0f,
-                    sweepAngle = 360f,
-                    useCenter = false,
-                    topLeft = topLeft,
-                    size = arcSize,
-                    style = stroke,
-                )
-                drawArc(
-                    color = Ink,
-                    startAngle = -90f,
-                    sweepAngle = 360f * progress,
-                    useCenter = false,
-                    topLeft = topLeft,
-                    size = arcSize,
-                    style = stroke,
-                )
-            },
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(innerSize)
-                .clip(CircleShape)
-                .border(1.dp, Ink.copy(alpha = 0.3f), CircleShape),
-        ) {
-            Artwork(
-                url = artworkUrl,
-                modifier = Modifier.fillMaxSize(),
-                cornerRadius = innerSize / 2,
-                iconSize = if (compact) 14.dp else 18.dp,
-            )
         }
     }
 }
@@ -365,21 +307,6 @@ private fun WavyMiniPlayButton(
     buttonSize: Dp,
     iconSize: Dp,
 ) {
-    val wavyIndent by animateFloatAsState(
-        targetValue = if (isPlaying) 0.08f else 0f,
-        animationSpec = tween(durationMillis = 300, easing = LinearEasing),
-        label = "wavyIndent",
-    )
-    val infiniteTransition = rememberInfiniteTransition(label = "miniWavy")
-    val rotation by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(8000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "miniWavyRotation",
-    )
     val interaction = remember { MutableInteractionSource() }
 
     Box(
@@ -390,24 +317,12 @@ private fun WavyMiniPlayButton(
                 interactionSource = interaction,
                 indication = null,
                 onClick = onTogglePlay,
-            )
-            .graphicsLayer {
-                // El contorno gira; el icono central queda quieto (Echo).
-                shape = WavyShape(
-                    lobes = 9,
-                    indent = wavyIndent,
-                    rotationDegrees = rotation,
-                )
-                clip = true
-            }
-            .background(Ink),
+            ),
     ) {
+        // El contorno gira; el icono central queda quieto.
+        WavyDisc(isPlaying, Ink, Modifier.matchParentSize())
         if (isBuffering && !isPlaying) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(if (buttonSize < 48.dp) 16.dp else 18.dp),
-                strokeWidth = 2.dp,
-                color = OnInk,
-            )
+            MusicLoader(size = 20.dp, color = OnInk)
         } else {
             Icon(
                 imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,

@@ -1,5 +1,15 @@
 package com.popmusic.app.ui.theme
 
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.delay
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.State
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.interaction.InteractionSource
+import android.os.SystemClock
 import android.os.Build
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -90,13 +100,47 @@ fun glassBorderBrush(opacity: Float = 1f): Brush = Brush.verticalGradient(
     ),
 )
 
+/**
+ * Pulsado, pero visible al menos un instante: en listas un toque rápido
+ * empieza y acaba en el mismo fotograma y parecía que no se había tocado.
+ * Al soltar da un toque de vibración suave.
+ */
+@Composable
+fun rememberTouched(source: InteractionSource): State<Boolean> {
+    val touched = remember { mutableStateOf(false) }
+    val haptics = LocalHapticFeedback.current
+    LaunchedEffect(source) {
+        var since = 0L
+        source.interactions.collectLatest { event ->
+            when (event) {
+                is PressInteraction.Press -> {
+                    since = SystemClock.uptimeMillis()
+                    touched.value = true
+                }
+
+                is PressInteraction.Release -> {
+                    haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                    // collectLatest pudo saltarse el inicio en un toque rápido.
+                    if (!touched.value) since = SystemClock.uptimeMillis()
+                    touched.value = true
+                    delay((130L - (SystemClock.uptimeMillis() - since)).coerceAtLeast(0L))
+                    touched.value = false
+                }
+
+                is PressInteraction.Cancel -> touched.value = false
+            }
+        }
+    }
+    return touched
+}
+
 @Composable
 fun Modifier.pressScale(
     interactionSource: MutableInteractionSource,
     pressedScale: Float = 0.95f,
 ): Modifier {
     val reduceMotion = LocalReduceMotion.current
-    val pressed by interactionSource.collectIsPressedAsState()
+    val pressed by rememberTouched(interactionSource)
     val scale by animateFloatAsState(
         targetValue = if (pressed && !reduceMotion) pressedScale else 1f,
         animationSpec = spring(

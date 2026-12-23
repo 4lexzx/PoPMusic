@@ -144,7 +144,9 @@ fun PopSlider(
         if (centered) drawCircle(ink.copy(alpha = 0.5f), h / 2f, Offset(origin, y))
         val r = thumb.toPx()
         if (dragging) drawCircle(ink.copy(alpha = 0.14f), r * 1.7f, Offset(x, y))
-        drawCircle(ink, r, Offset(x, y))
-        drawCircle(hole, r * 0.36f, Offset(x, y))
+        // Mismo marcador vertical que la línea de tiempo, separado de la pista.
+        val w = r * 0.62f
+        drawRoundRect(hole, Offset(x - w, y - h), Size(w * 2f, h * 2f))
+        drawRoundRect(ink, Offset(x - w / 2f, y - r * 1.15f), Size(w, r * 2.3f), CornerRadius(w / 2f))
     }
 }

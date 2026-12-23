@@ -80,6 +80,33 @@ pub fn single(title: &str) -> bool {
     }
 }
 
+/// Quita la píldora de Alt+Tab y de la barra de tareas: la app es una sola ventana.
+pub fn accessory(title: &str) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GWL_EXSTYLE, GetWindowLongPtrW, IsWindowVisible, SW_SHOWNOACTIVATE, SetWindowLongPtrW, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW};
+    unsafe {
+        let h = FindWindowW(std::ptr::null(), wide(title).as_ptr());
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, &mut pid);
+        if h.is_null() || pid != std::process::id() {
+            return false;
+        }
+        let old = GetWindowLongPtrW(h, GWL_EXSTYLE);
+        let new = (old | WS_EX_TOOLWINDOW as isize) & !(WS_EX_APPWINDOW as isize);
+        if old != new {
+            // Windows solo lo tiene en cuenta si la ventana se vuelve a mostrar.
+            let seen = IsWindowVisible(h) != 0;
+            if seen {
+                ShowWindow(h, SW_HIDE);
+            }
+            SetWindowLongPtrW(h, GWL_EXSTYLE, new);
+            if seen {
+                ShowWindow(h, SW_SHOWNOACTIVATE);
+            }
+        }
+        true
+    }
+}
+
 /// Espera al siguiente refresco de pantalla: con ventana transparente el
 /// controlador ignora la sincronía vertical y dibujaría cientos de fps.
 pub fn wait_vblank() {

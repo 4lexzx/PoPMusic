@@ -73,8 +73,12 @@ class RecognitionRepository {
                 val track = json.optJSONObject("track") ?: return@runInterruptible Result.NoMatch
                 val title = track.optString("title").trim()
                 if (title.isBlank()) return@runInterruptible Result.NoMatch
+                // Cuánto se desvía el tono de la grabación que conocen.
+                val skew = json.optJSONArray("matches")?.optJSONObject(0)
+                    ?.optDouble("frequencyskew", 0.0)?.takeIf { !it.isNaN() } ?: 0.0
                 Result.Match(
                     RecognizedSong(
+                        speed = 1f + skew.toFloat(),
                         title = title,
                         artist = track.optString("subtitle").trim(),
                         artworkUrl = track.optJSONObject("images")

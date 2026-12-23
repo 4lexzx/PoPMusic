@@ -1,5 +1,6 @@
 package com.popmusic.app.ui.components
 
+import androidx.compose.foundation.layout.padding
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -34,7 +35,6 @@ import com.popmusic.app.ui.theme.GlassTint
 import com.popmusic.app.ui.theme.Ink
 import com.popmusic.app.ui.theme.LiquidGlass
 import com.popmusic.app.ui.theme.LocalReduceMotion
-import com.popmusic.app.ui.theme.Surface3
 import com.popmusic.app.ui.theme.pressScale
 
 /** Icono circular sólido (botón circular con fondo opaco, sin cristal). */
@@ -49,29 +49,16 @@ fun GlassIconButton(
     tint: Color = Ink,
     enabled: Boolean = true,
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    // Tanda 5 (ítem 4): sólido como el resto de la interfaz (sin liquid
-    // glass), igual que la barra de navegación con el switch apagado.
-    Box(
-        modifier = modifier
-            .size(size)
-            .background(Surface3, CircleShape)
-            .border(1.dp, Faint.copy(alpha = 0.30f), CircleShape)
-            .clickable(
-                interactionSource = interaction,
-                indication = ripple(bounded = false, radius = size / 2),
-                enabled = enabled,
-                onClick = onClick,
-            )
-            .pressScale(interaction, pressedScale = 0.90f),
-        contentAlignment = Alignment.Center,
+    GlassButton(
+        icon = icon,
+        contentDescription = contentDescription,
+        onClick = onClick,
+        modifier = modifier,
+        size = size,
+        iconSize = iconSize,
+        enabled = enabled,
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = if (enabled) tint else Faint,
-            modifier = Modifier.size(iconSize),
-        )
+        Icon(icon, contentDescription, Modifier.size(iconSize), tint = if (enabled) tint else Faint)
     }
 }
 
@@ -85,7 +72,21 @@ fun PopIconButton(
     iconSize: Dp = 24.dp,
     tint: Color = Ink,
     enabled: Boolean = true,
+    /** Con fondo de vidrio, para botones de cabecera. */
+    filled: Boolean = false,
 ) {
+    if (filled) {
+        GlassButton(
+            icon = icon,
+            contentDescription = contentDescription,
+            onClick = onClick,
+            modifier = Modifier.padding(4.dp).then(modifier),
+            size = 42.dp,
+            iconSize = 21.dp,
+            enabled = enabled,
+        )
+        return
+    }
     val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier

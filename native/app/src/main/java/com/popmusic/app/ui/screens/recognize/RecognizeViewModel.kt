@@ -16,6 +16,7 @@ import com.popmusic.app.media.MicCapture
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
@@ -30,8 +31,14 @@ sealed interface RecognitionUiState {
     /** Ya se sabe qué canción es; se está abriendo. */
     data class Matched(val song: RecognizedSong) : RecognitionUiState
     data class Found(val song: Song) : RecognitionUiState
+
+    /** No es seguro cuál de las versiones suena: elige quien escucha. */
+    data class Choose(val song: RecognizedSong, val options: List<Version>) : RecognitionUiState
     data class Error(val title: String, val message: String) : RecognitionUiState
 }
+
+/** Una versión de la canción con su etiqueta ("Original", "Remix"…). */
+data class Version(val song: Song, val label: String)
 
 class RecognizeViewModel : ViewModel() {
 
@@ -45,6 +52,10 @@ class RecognizeViewModel : ViewModel() {
     var level by mutableFloatStateOf(0f)
         private set
 
+    /** Lleva un rato sin salir: se avisa de que se sigue buscando. */
+    var long by mutableStateOf(false)
+        private set
+
     private var job: Job? = null
 
     /** Deja la conexión lista para que la primera consulta no espere. */
@@ -56,6 +67,7 @@ class RecognizeViewModel : ViewModel() {
         if (job?.isActive == true) return
         state = RecognitionUiState.Listening
         level = 0f
+        long = false
         job = viewModelScope.launch {
             try {
                 state = when (val outcome = listen()) {
@@ -105,19 +117,35 @@ class RecognizeViewModel : ViewModel() {
         val print = AudioFingerprint()
         val queries = java.util.concurrent.CopyOnWriteArrayList<Job>()
         var next = 0
+        val heard = ShortArray(AudioFingerprint.RATE * LISTEN_S)
+        var size = 0
+        var loud = 0.0
+        val altered = java.util.concurrent.atomic.AtomicBoolean()
 
         val mic = launch {
             MicCapture(AudioFingerprint.RATE).capture { pcm, count ->
-                print.feed(pcm, count)
                 var sum = 0.0
                 for (i in 0 until count) sum += pcm[i] * pcm[i].toDouble()
+                // Si suena flojo o lejos se sube el volumen antes de analizarlo.
+                loud = maxOf(loud * 0.98, sqrt(sum / count))
+                val gain = (2_500.0 / loud.coerceAtLeast(1.0)).coerceIn(1.0, 12.0)
+                for (i in 0 until count) {
+                    pcm[i] = (pcm[i] * gain).toInt().coerceIn(-32_768, 32_767).toShort()
+                }
+                print.feed(pcm, count)
+                val room = minOf(count, heard.size - size)
+                pcm.copyInto(heard, size, 0, room)
+                size += room
                 level = sqrt((sqrt(sum / count) / 3_000.0).coerceIn(0.0, 1.0)).toFloat()
 
                 if (print.heardMs >= CHECKPOINTS_MS[next]) {
                     next++
                     if (print.peakCount >= MIN_PEAKS) {
-                        val uri = print.encode()
-                        val ms = print.totalMs
+                        // Pasados unos segundos, solo lo último: el principio
+                        // pudo ser ruido o alguien hablando.
+                        val recent = if (print.heardMs > WINDOW_MS) AudioFingerprint.ofLast(heard, size, WINDOW_MS) else print
+                        val uri = recent.encode()
+                        val ms = recent.totalMs
                         queries += scope.launch {
                             when (val result = recognition.recognize(uri, ms)) {
                                 is Result.Match -> match.complete(result)
@@ -125,6 +153,24 @@ class RecognizeViewModel : ViewModel() {
                                     (if (result.offline) offline else down).incrementAndGet()
                                 Result.NoMatch -> answered.incrementAndGet()
                             }
+                        }
+                    }
+                }
+                // Sigue sin salir: puede ser un remix acelerado o ralentizado.
+                if (print.heardMs >= ALTERED_FROM_MS && print.peakCount >= MIN_PEAKS &&
+                    altered.compareAndSet(false, true)
+                ) {
+                    long = true
+                    val copy = heard.copyOf(size)
+                    queries += scope.launch(kotlinx.coroutines.Dispatchers.Default) {
+                        for (speed in AudioFingerprint.SPEEDS) {
+                            val variant = AudioFingerprint.ofLast(copy, copy.size, WINDOW_MS, speed)
+                            val result = recognition.recognize(variant.encode(), variant.totalMs)
+                            if (result is Result.Match) {
+                                match.complete(Result.Match(result.song.copy(speed = speed)))
+                                break
+                            }
+                            if (result is Result.Unavailable) break
                         }
                     }
                 }
@@ -150,21 +196,75 @@ class RecognizeViewModel : ViewModel() {
     }
 
     /** Busca el audio de la canción reconocida. */
-    private suspend fun open(found: RecognizedSong): RecognitionUiState {
+    private suspend fun open(found: RecognizedSong): RecognitionUiState = coroutineScope {
         val query = "${found.title} ${found.artist}".trim()
-        val best = attempt { youtube.search(query) }.maxByOrNull { score(it, found) }
-        val song = best?.takeIf { score(it, found) >= 4 }
-            ?: attempt { youtube.searchVideos(query) }
-                .maxByOrNull { score(it, found) }
-                ?.takeIf { score(it, found) >= 4 }
-            ?: best?.takeIf { score(it, found) >= 2 }
-        return if (song != null) {
-            RecognitionUiState.Found(song)
-        } else {
-            RecognitionUiState.Error(
+        val altered = found.speed > 1.015f || found.speed < 0.985f
+        val songs = async { attempt { youtube.search(query) } }
+        val best = songs.await().maxByOrNull { score(it, found) }
+        // Título y artista coinciden y va a su velocidad: es esa, sin preguntar.
+        if (!altered && best != null && isSame(best, found)) {
+            return@coroutineScope RecognitionUiState.Found(best)
+        }
+        val expected = when {
+            !altered -> "Original"
+            found.speed > 1f -> "Acelerada"
+            else -> "Lenta"
+        }
+        val speedWord = when {
+            !altered -> "remix"
+            found.speed > 1f -> "sped up remix"
+            else -> "slowed remix"
+        }
+        val videos = async { attempt { youtube.searchVideos(query) } }
+        val mixes = async { attempt { youtube.searchVideos("$query $speedWord") } }
+        val related = (songs.await() + videos.await() + mixes.await())
+            .filter { score(it, found) >= 2 }
+            .distinctBy { it.id }
+        val options = related
+            .map { Version(it, versionOf(it.title)) }
+            .sortedByDescending { score(it.song, found) }
+            // Pocas de cada clase: hay que poder elegir de un vistazo.
+            .groupBy { it.label }
+            .flatMap { (label, list) -> list.take(if (label == "Original") 2 else 3) }
+            // Primero lo que de verdad suena; la original, siempre a la vista.
+            .sortedBy {
+                when (it.label) {
+                    expected -> 0
+                    "Original" -> 1
+                    "Remix" -> 2
+                    else -> 3
+                }
+            }
+            .take(8)
+        when {
+            options.isEmpty() -> RecognitionUiState.Error(
                 title = found.title,
                 message = "Es de ${found.artist}, pero no encontramos el audio.",
             )
+            options.size == 1 -> RecognitionUiState.Found(options.first().song)
+            else -> RecognitionUiState.Choose(found, options)
+        }
+    }
+
+    /** Misma canción; si es un remix, además tiene que ser ese remix. */
+    private fun isSame(song: Song, found: RecognizedSong): Boolean {
+        val points = score(song, found)
+        if (points >= 5) return true
+        fun bare(title: String) = key(title.substringBefore('(').substringBefore('['))
+        return points >= 4 && versionOf(found.title) == "Original" && versionOf(song.title) == "Original" &&
+            bare(song.title) == bare(found.title)
+    }
+
+    private fun versionOf(title: String): String {
+        val t = " ${key(title)} "
+        return when {
+            listOf("sped up", "speed up", "nightcore", "acelerad").any { it in t } -> "Acelerada"
+            listOf("slowed", "reverb", "ralentizad").any { it in t } -> "Lenta"
+            listOf(" remix", " rmx", " mashup", " edit ", " bootleg", " mix ").any { it in t } -> "Remix"
+            listOf(" live ", "en vivo", "en directo").any { it in t } -> "En vivo"
+            listOf("acoustic", "acustic").any { it in t } -> "Acústica"
+            " cover " in t -> "Versión"
+            else -> "Original"
         }
     }
 
@@ -205,7 +305,11 @@ class RecognizeViewModel : ViewModel() {
 
     private companion object {
         /** Momentos en los que se consulta con lo oído hasta entonces. */
-        val CHECKPOINTS_MS = intArrayOf(1_700, 2_300, 3_100, 4_500, 7_000, 11_000)
+        val CHECKPOINTS_MS = intArrayOf(1_700, 2_300, 3_100, 4_500, 6_500, 9_000, 12_000, 15_500)
+
+        const val LISTEN_S = 17
+        const val WINDOW_MS = 9_000
+        const val ALTERED_FROM_MS = 7_500
 
         /** Con menos picos no hay música: silencio o micrófono tapado. */
         const val MIN_PEAKS = 20

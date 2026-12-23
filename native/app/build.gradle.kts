@@ -39,8 +39,11 @@ android {
         applicationId = "com.popmusic.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 13
-        versionName = "0.1.13"
+        versionCode = 14
+        versionName = "0.1.14"
+
+        // El motor en Rust (rust/compilar.sh) se compila para estas.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
 
         buildConfigField("String", "SUPABASE_URL", "\"$supabaseUrl\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"$supabaseAnonKey\"")
@@ -66,7 +69,9 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8 quita lo que no se usa y optimiza el resto: menos peso y más fluidez.
+            isMinifyEnabled = true
+            isShrinkResources = true
             signingConfig = if (keystoreProperties.isNotEmpty()) {
                 signingConfigs.getByName("release")
             } else {

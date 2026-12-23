@@ -13,10 +13,13 @@ import org.json.JSONObject
  */
 object RecentStore {
 
+    /** Una canción del historial: cuándo sonó por última vez y cuántas en total. */
+    data class Played(val song: Song, val at: Long, val plays: Int)
+
     private const val PREFS_NAME = "popmusic_recent"
     private const val KEY_ITEMS = "items"
     private const val KEY_LAST_ID = "last_recorded_id"
-    private const val MAX_ITEMS = 80
+    private const val MAX_ITEMS = 300
 
     /** Inserta la canción al inicio del historial si aún no es la última. */
     fun record(context: Context, song: Song) {
@@ -26,9 +29,10 @@ object RecentStore {
 
         val items = JSONArray(prefs.getString(KEY_ITEMS, "[]") ?: "[]")
         val filtered = JSONArray()
+        var plays = 1
         for (i in 0 until items.length()) {
             val entry = items.optJSONObject(i) ?: continue
-            if (entry.optString("id") != song.id) filtered.put(entry)
+            if (entry.optString("id") != song.id) filtered.put(entry) else plays += entry.optInt("plays", 1)
         }
 
         val fresh = JSONObject()
@@ -38,6 +42,7 @@ object RecentStore {
             .put("durationSeconds", song.durationSeconds)
             .put("thumbnailUrl", song.thumbnailUrl ?: JSONObject.NULL)
             .put("playedAt", System.currentTimeMillis())
+            .put("plays", plays)
 
         val result = JSONArray()
         result.put(fresh)
@@ -53,16 +58,30 @@ object RecentStore {
     }
 
     /** Historial completo, más reciente primero. */
-    fun recent(context: Context): List<Song> {
+    fun recent(context: Context): List<Song> = played(context).map { it.song }
+
+    /** Quita una canción del historial. */
+    fun remove(context: Context, id: String) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val items = JSONArray(prefs.getString(KEY_ITEMS, "[]") ?: "[]")
-        val songs = ArrayList<Song>(items.length())
+        val kept = JSONArray()
+        for (i in 0 until items.length()) {
+            val entry = items.optJSONObject(i) ?: continue
+            if (entry.optString("id") != id) kept.put(entry)
+        }
+        prefs.edit().putString(KEY_ITEMS, kept.toString()).apply()
+    }
+
+    fun played(context: Context): List<Played> {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val items = JSONArray(prefs.getString(KEY_ITEMS, "[]") ?: "[]")
+        val songs = ArrayList<Played>(items.length())
         for (i in 0 until items.length()) {
             val entry = items.optJSONObject(i) ?: continue
             val id = entry.optString("id")
             if (id.isBlank()) continue
             songs.add(
-                Song(
+                Played(at = entry.optLong("playedAt"), plays = entry.optInt("plays", 1), song = Song(
                     id = id,
                     title = entry.optString("title"),
                     artist = entry.optString("artist"),
@@ -70,7 +89,7 @@ object RecentStore {
                     thumbnailUrl = entry.optString("thumbnailUrl").takeIf {
                         it.isNotBlank() && it != "null"
                     },
-                ),
+                )),
             )
         }
         return songs

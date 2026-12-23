@@ -49,6 +49,9 @@ data class PlaybackSettings(
     /** Estilo visual de la pantalla de letras: clasico | grande | serif | mono. */
     val lyricsStyle: String = "clasico",
 
+    /** Animación de la línea que se canta ([com.popmusic.app.ui.screens.lyrics.LyricEffect]). */
+    val lyricsEffect: String = "karaoke",
+
     /** Filtra resultados que son vídeos (video oficial, videoclip…). */
     val hideVideos: Boolean = false,
 
@@ -146,6 +149,7 @@ class AppPreferences(context: Context) {
             .putBoolean(KEY_HIDE_SHORTS, next.hideShorts)
             .putInt(KEY_CROSSFADE, next.crossfadeSeconds.coerceIn(0, 10))
             .putString(KEY_LYRICS_STYLE, next.lyricsStyle)
+            .putString(KEY_LYRICS_EFFECT, next.lyricsEffect)
             .apply()
     }
 
@@ -263,6 +267,7 @@ class AppPreferences(context: Context) {
             hideShorts = prefs.getBoolean(KEY_HIDE_SHORTS, false),
             crossfadeSeconds = prefs.getInt(KEY_CROSSFADE, 0).coerceIn(0, 10),
             lyricsStyle = prefs.getString(KEY_LYRICS_STYLE, null) ?: "clasico",
+            lyricsEffect = prefs.getString(KEY_LYRICS_EFFECT, null) ?: "karaoke",
         )
     }
 
@@ -297,6 +302,7 @@ class AppPreferences(context: Context) {
         const val KEY_HIDE_SHORTS = "hide_shorts"
         const val KEY_CROSSFADE = "crossfade_seconds"
         const val KEY_LYRICS_STYLE = "lyrics_style"
+        const val KEY_LYRICS_EFFECT = "lyrics_effect"
         const val KEY_TASTE_GENRES = "taste_genres"
         const val KEY_TASTE_ARTISTS = "taste_artists"
         const val KEY_TASTE_PODCAST = "taste_podcast"

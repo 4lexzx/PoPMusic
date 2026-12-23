@@ -180,6 +180,22 @@ internal class AudioFingerprint {
 
     companion object {
         const val RATE = 16_000
+
+        /** Velocidades típicas de los remixes, de la más común a la más rara. */
+        val SPEEDS = floatArrayOf(0.87f, 1.15f, 0.93f, 1.08f, 0.8f, 1.25f)
+
+        /** Huella de los últimos [ms] de audio, deshaciendo un cambio de velocidad. */
+        fun ofLast(pcm: ShortArray, size: Int, ms: Int, speed: Float = 1f): AudioFingerprint {
+            val from = (size - RATE / 1000 * ms).coerceAtLeast(0)
+            val length = ((size - from - 1) * speed).toInt().coerceAtLeast(0)
+            val out = ShortArray(length) { i ->
+                val at = i / speed
+                val a = (from + at.toInt()).coerceIn(0, size - 2)
+                val t = at - at.toInt()
+                (pcm[a] * (1 - t) + pcm[a + 1] * t).toInt().toShort()
+            }
+            return AudioFingerprint().apply { feed(out, out.size) }
+        }
         private const val LEAD = RATE * 3 / 2
         private const val FFT = 2048
         private const val BINS = FFT / 2 + 1

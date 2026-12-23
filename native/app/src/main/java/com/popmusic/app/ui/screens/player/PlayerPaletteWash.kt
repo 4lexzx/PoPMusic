@@ -1,5 +1,7 @@
 package com.popmusic.app.ui.screens.player
 
+import androidx.compose.runtime.State
+import androidx.compose.animation.animateColorAsState
 import android.content.Context
 import android.graphics.Bitmap
 import android.util.LruCache
@@ -24,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import com.popmusic.app.ui.components.lowRes
 import com.popmusic.app.ui.theme.BgElev
 import com.popmusic.app.ui.theme.LocalReduceMotion
 import androidx.compose.ui.graphics.toArgb
@@ -45,8 +48,7 @@ import kotlin.math.sin
  * carátula, el mismo al 60% y negro— con una capa de negro 0.2 encima y fundido
  * de 800 ms al cambiar de canción, igual que Echo.
  *
- * Se superpone a [com.popmusic.app.ui.components.GlassBackdrop], que queda
- * visible mientras se extraen los colores o si la extracción falla.
+ * Es opaco: no hace falta dibujar nada debajo.
  */
 @Composable
 internal fun PlayerPaletteWash(
@@ -113,7 +115,8 @@ private fun LivingGradient(stops: List<Color>, moving: Boolean) {
     }
     val accents = stops.drop(3).ifEmpty { listOf(stops[0], stops[1]) }
     // El tiempo solo se lee al dibujar: nada se recompone en cada fotograma.
-    Canvas(Modifier.fillMaxSize()) {
+    // Son manchas difusas: a 1/8 de tamaño se ven igual.
+    Canvas(Modifier.fillMaxSize().lowRes(8)) {
         val t = time.floatValue
         drawRect(
             Brush.verticalGradient(0f to stops[0], 0.5f to stops[1], 1f to stops[2]),
@@ -145,6 +148,34 @@ private fun LivingGradient(stops: List<Color>, moving: Boolean) {
             ),
         )
     }
+}
+
+/** Color claro de la carátula para la línea de tiempo y los botones activos. */
+@Composable
+internal fun rememberCoverAccent(artworkUrl: String?): State<Color> {
+    val context = LocalContext.current
+    var target by remember { mutableStateOf(gradientCache.get(artworkUrl.orEmpty())?.let(::accentOf) ?: Color.White) }
+    LaunchedEffect(artworkUrl) {
+        if (artworkUrl.isNullOrBlank()) return@LaunchedEffect
+        val colors = gradientCache.get(artworkUrl)
+            ?: extractGradientColors(context, artworkUrl)?.also { gradientCache.put(artworkUrl, it) }
+        target = colors?.let(::accentOf) ?: Color.White
+    }
+    return animateColorAsState(target, tween(600), label = "accent")
+}
+
+/** Siempre claro, para que se lea sobre el fondo oscuro del reproductor. */
+private fun accentOf(colors: List<Color>): Color {
+    val hsv = FloatArray(3)
+    val vivid = colors.maxByOrNull {
+        android.graphics.Color.colorToHSV(it.toArgb(), hsv)
+        hsv[1] * hsv[2]
+    } ?: return Color.White
+    android.graphics.Color.colorToHSV(vivid.toArgb(), hsv)
+    if (hsv[1] < 0.18f || hsv[2] < 0.1f) return Color(0xFFECECF2)
+    hsv[1] = hsv[1].coerceIn(0.30f, 0.52f)
+    hsv[2] = 1f
+    return Color(android.graphics.Color.HSVToColor(hsv))
 }
 
 private const val WASH_FRAME_MS = 30L

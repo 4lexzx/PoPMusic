@@ -1,5 +1,7 @@
 package com.popmusic.app.ui.screens.artist
 
+import com.popmusic.app.ui.theme.Ink
+import com.popmusic.app.ui.components.MusicLoader
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -19,7 +21,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -58,6 +59,7 @@ fun ArtistScreen(
         ) {
             PopIconButton(
                 icon = Icons.Rounded.ArrowBack,
+                filled = true,
                 contentDescription = "Volver",
                 onClick = onBack,
             )
@@ -87,10 +89,7 @@ fun ArtistScreen(
                         .weight(1f),
                     contentAlignment = Alignment.Center,
                 ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(28.dp),
-                        strokeWidth = 2.dp,
-                    )
+                    MusicLoader(size = 34.dp, color = Ink)
                 }
             }
 

@@ -11,6 +11,7 @@ use std::{
     time::Duration,
 };
 
+const TITLE: &str = "PoP Music · superposición";
 const SIZE: Vec2 = vec2(336.0, 58.0);
 
 #[derive(Default)]
@@ -146,7 +147,7 @@ impl Overlay {
             _ => (mon.x - SIZE.x) / 2.0,
         };
         let b = ViewportBuilder::default()
-            .with_title("PoP Music · superposición")
+            .with_title(TITLE)
             .with_inner_size(SIZE)
             .with_position(pos2(x, 18.0))
             .with_decorations(false)
@@ -158,6 +159,8 @@ impl Overlay {
             .with_visible(self.shown);
         let (st, eng) = (self.st.clone(), self.eng.clone());
         ctx.show_viewport_deferred(id(), b, move |ui, _| draw(ui, &st, &eng));
+        #[cfg(windows)]
+        crate::win::accessory(TITLE);
     }
     /// Carátula ya cargada por la ventana principal.
     pub fn art(&self, t: Option<TextureId>) {
@@ -167,6 +170,8 @@ impl Overlay {
 
 fn draw(ui: &mut egui::Ui, st: &Mutex<State>, eng: &Handle) {
     let ctx = ui.ctx().clone();
+    #[cfg(windows)]
+    crate::win::accessory(TITLE);
     let s: Snap = eng.snap();
     let r = Rect::from_min_size(pos2(0.0, 0.0), SIZE).shrink(2.0);
     let p = ui.painter().clone();

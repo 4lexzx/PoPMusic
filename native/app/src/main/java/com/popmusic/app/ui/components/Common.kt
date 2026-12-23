@@ -1,4 +1,4 @@
-﻿package com.popmusic.app.ui.components
+package com.popmusic.app.ui.components
 
 import androidx.compose.foundation.border
 import com.popmusic.app.ui.theme.Surface2
@@ -62,17 +62,14 @@ fun TopBarIcon(
     modifier: Modifier = Modifier,
     tint: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurfaceVariant,
 ) {
-    IconButton(
+    GlassButton(
+        icon = icon,
+        contentDescription = contentDescription,
         onClick = onClick,
-        modifier = modifier.size(38.dp),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = tint,
-            modifier = Modifier.size(22.dp),
-        )
-    }
+        modifier = modifier,
+        size = 38.dp,
+        iconSize = 20.dp,
+    )
 }
 
 @Composable
@@ -90,50 +87,24 @@ fun SectionHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = title.uppercase(),
-            style = MaterialTheme.typography.titleMedium,
+            text = title,
+            style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = Ink,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
         if (playAll && onPlayAll != null) {
-            val playInteraction = remember { MutableInteractionSource() }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(Surface2)
-                    .border(1.dp, Ink.copy(alpha = 0.07f), RoundedCornerShape(50))
-                    .clickable(
-                        interactionSource = playInteraction,
-                        indication = ripple(bounded = true),
-                        onClick = onPlayAll,
-                    )
-                    .pressScale(playInteraction, pressedScale = 0.94f)
-                    .padding(start = 5.dp, end = 14.dp, top = 5.dp, bottom = 5.dp),
-            ) {
-                Box(
-                    Modifier.size(26.dp).clip(RoundedCornerShape(50)).background(Ink),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = OnInk,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "Reproducir",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = Ink,
-                    maxLines = 1,
-                )
-            }
-        } else if (action != null && onActionClick != null) {
+            GlassButton(
+                icon = Icons.Rounded.PlayArrow,
+                contentDescription = "Reproducir todo",
+                onClick = onPlayAll,
+                size = 36.dp,
+                iconSize = 22.dp,
+            )
+        }
+        if (action != null && onActionClick != null) {
             val interaction = remember { MutableInteractionSource() }
             Text(
                 text = action,
@@ -219,11 +190,13 @@ fun TrackRow(
             (context.applicationContext as? PoPMusicApplication)?.audioUrlCache?.warm(listOf(songId))
         }
     }
+    val row: @Composable () -> Unit = {
     val interaction = remember { MutableInteractionSource() }
     Row(
         modifier = modifier
             .fillMaxWidth()
             .enterOnVisible()
+            .prepareOnTouch(songId)
             .clip(RoundedCornerShape(14.dp))
             .clickable(
                 interactionSource = interaction,
@@ -293,6 +266,12 @@ fun TrackRow(
             }
         }
     }
+    }
+    if (songId == null) {
+        row()
+    } else {
+        SwipeToQueue(Song(songId, title, artist, thumbnailUrl = artworkUrl)) { row() }
+    }
 }
 
 /**
@@ -326,11 +305,13 @@ fun GroupedSongList(
     ) {
         Column {
             songs.forEachIndexed { index, song ->
+                SwipeToQueue(song) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         // Entrada escalonada: 0, 25, 50… máx. 175 ms de retardo.
                         .enterOnVisible(delayMillis = (index * 25).coerceAtMost(175))
+                        .prepareOnTouch(song.id)
                         .clickable { onPlay(index) }
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -382,6 +363,7 @@ fun GroupedSongList(
                             iconSize = 22.dp,
                         )
                     }
+                }
                 }
                 if (index != songs.lastIndex) {
                     Box(

@@ -1,5 +1,7 @@
 package com.popmusic.app.ui.components
 
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
@@ -79,9 +81,14 @@ fun AppBackground(
     modifier: Modifier = Modifier,
     /** Las vistas previas no deben teñir el tema de toda la app. */
     applyAmbient: Boolean = true,
+    /** En falso se congela: está tapado por otra pantalla. */
+    running: Boolean = true,
 ) {
-    val blurDp = (settings.backgroundBlur.coerceIn(0f, 1f) * 56f).dp
+    // Una foto nítida detrás de las listas molesta: siempre algo borrosa.
+    val blurDp = (14f + settings.backgroundBlur.coerceIn(0f, 1f) * 50f).dp
     val dim = settings.backgroundDim.coerceIn(0f, 0.92f)
+    val pastel = settings.mode == BackgroundMode.ANIMATED && animatedPreset(settings.presetId).light
+    val veil = if (pastel) dim else 0.34f + dim * 0.6f
 
     // Tinte ambiental (tanda 6, punto 5): las superficies sólidas del tema
     // mezclan su color con el fondo activo para que lo absorban.
@@ -111,7 +118,13 @@ fun AppBackground(
 
     if (applyAmbient) SideEffect { applyAmbientPalette(settings, imageTint) }
 
-    Box(modifier = modifier.fillMaxSize().background(Black)) {
+    // Guardado como textura: al bajar por una lista no se vuelve a pintar.
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .background(Black),
+    ) {
         when (settings.mode) {
             BackgroundMode.NONE -> Unit
             BackgroundMode.IMAGE -> {
@@ -129,7 +142,7 @@ fun AppBackground(
             }
 
             BackgroundMode.ANIMATED ->
-                AnimatedBackgroundCanvas(preset = animatedPreset(settings.presetId))
+                AnimatedBackgroundCanvas(preset = animatedPreset(settings.presetId), running = running)
 
             BackgroundMode.PRESET -> {
                 val preset = BackgroundPresets[
@@ -143,7 +156,12 @@ fun AppBackground(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Black.copy(alpha = dim)),
+                    // Más suave abajo, donde están las listas.
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Black.copy(alpha = veil * 0.8f), Black.copy(alpha = veil)),
+                        ),
+                    ),
             )
         }
     }

@@ -373,6 +373,149 @@ fn netease_words(name: &str, artist: &str, dur: f64) -> Option<Vec<LyricLine>> {
     (lines.len() > 3).then_some(lines)
 }
 
+fn first_sung(l: &[LyricLine]) -> Option<f64> {
+    l.iter().find(|x| x.time >= 0.0 && !x.text.is_empty()).map(|x| x.time)
+}
+/// Entre varias letras de la misma grabación, la que empieza cuando dice la
+/// mayoría: descarta las que alguien subió mal medidas.
+pub fn agreed(all: Vec<Vec<LyricLine>>) -> Option<Vec<LyricLine>> {
+    let all: Vec<_> = all.into_iter().filter(|l| l.len() > 3 && first_sung(l).is_some()).collect();
+    let mut t: Vec<f64> = all.iter().filter_map(|l| first_sung(l)).collect();
+    t.sort_by(f64::total_cmp);
+    let mid = *t.get(t.len().checked_sub(1)? / 2)?;
+    // La primera es la de duración más cercana: gana si coincide con las demás.
+    let ok = |l: &Vec<LyricLine>| first_sung(l).is_some_and(|x| (x - mid).abs() < 700.0);
+    let i = all.iter().position(ok)?;
+    all.into_iter().nth(i)
+}
+/// Corre los tiempos por palabra hasta que sus frases empiecen como en `base`.
+pub fn retime(mut l: Vec<LyricLine>, base: &[LyricLine]) -> Vec<LyricLine> {
+    let mut d: Vec<f64> = vec![];
+    let mut from = 0;
+    for x in l.iter().filter(|x| x.time >= 0.0 && x.text.len() > 3) {
+        let k = norm_tight(&x.text);
+        if let Some(j) = base.iter().enumerate().skip(from).take(8).find(|(_, b)| b.time >= 0.0 && norm_tight(&b.text) == k).map(|x| x.0) {
+            d.push(base[j].time - x.time);
+            from = j + 1;
+        }
+    }
+    if d.len() < 4 {
+        return l;
+    }
+    d.sort_by(f64::total_cmp);
+    let by = d[d.len() / 2];
+    if by.abs() < 250.0 {
+        return l;
+    }
+    for x in l.iter_mut().filter(|x| x.time >= 0.0) {
+        x.time = (x.time + by).max(0.0);
+        x.end = x.end.map(|e| e + by);
+        for w in x.words.iter_mut().flatten() {
+            w.t = (w.t + by).max(0.0);
+        }
+    }
+    l
+}
+
+/// Letra de YouTube Music: sus frases van medidas sobre ese mismo vídeo.
+pub fn timed(video: &str) -> Option<Vec<LyricLine>> {
+    fn find<'a>(v: &'a Value, k: &str) -> Option<&'a Value> {
+        match v {
+            Value::Object(m) => m.get(k).or_else(|| m.values().find_map(|x| find(x, k))),
+            Value::Array(a) => a.iter().find_map(|x| find(x, k)),
+            _ => None,
+        }
+    }
+    let ask = |what: &str, client: Value, key: &str, val: &str| -> Option<Value> {
+        let body = serde_json::json!({ "context": { "client": client }, key: val });
+        AGENT
+            .post(format!("https://music.youtube.com/youtubei/v1/{what}?prettyPrint=false"))
+            .header("Origin", "https://music.youtube.com")
+            .send_json(body)
+            .ok()?
+            .body_mut()
+            .read_json()
+            .ok()
+    };
+    let web = serde_json::json!({ "clientName": "WEB_REMIX", "clientVersion": "1.20250310.01.00", "hl": "en", "gl": "US" });
+    let app = serde_json::json!({ "clientName": "ANDROID_MUSIC", "clientVersion": "7.21.50", "hl": "en", "gl": "US" });
+    let next = ask("next", web, "videoId", video)?;
+    let id = find(&next, "tabs")?.as_array()?.iter().find_map(|t| {
+        t["tabRenderer"]["endpoint"]["browseEndpoint"]["browseId"].as_str().filter(|b| b.starts_with("MPLY"))
+    })?;
+    let page = ask("browse", app, "browseId", id)?;
+    let ms = |v: &Value| v.as_str().and_then(|x| x.parse().ok()).or_else(|| v.as_f64());
+    let mut out: Vec<LyricLine> = vec![];
+    for x in find(&page, "timedLyricsData")?.as_array()? {
+        let cue = &x["cueRange"];
+        let (Some(time), end) = (ms(&cue["startTimeMilliseconds"]), ms(&cue["endTimeMilliseconds"])) else { continue };
+        // Sus frases se encienden un poco antes de que empiece la voz.
+        let time = if time > 0.0 { time + 250.0 } else { time };
+        let text = x["lyricLine"].as_str().unwrap_or("").trim().trim_matches('♪').trim().to_string();
+        out.push(LyricLine { time, end, text, ..Default::default() });
+    }
+    (out.iter().filter(|l| !l.text.is_empty()).count() > 3).then_some(out)
+}
+
+/// Las dos frases son la misma aunque cambie alguna palabra.
+fn alike(a: &str, b: &str) -> bool {
+    let set = |s: &str| s.split_whitespace().map(norm_tight).filter(|w| !w.is_empty()).collect::<std::collections::HashSet<_>>();
+    let (a, b) = (set(a), set(b));
+    let same = a.intersection(&b).count();
+    same * 10 >= a.len().max(b.len()) * 7 && same > 0
+}
+
+/// Compara `l` con `base`, medida sobre el audio que suena, y corrige los
+/// tramos que van claramente a destiempo: letra de otra versión, o un vídeo
+/// con intro o pausa que la canción no tiene. Lo que ya encaja no se toca.
+pub fn fit(mut l: Vec<LyricLine>, base: &[LyricLine]) -> Vec<LyricLine> {
+    let mut by: Vec<(usize, f64)> = vec![];
+    let mut from = 0;
+    for (i, x) in l.iter().enumerate().filter(|(_, x)| x.time >= 0.0 && x.text.len() > 3) {
+        if let Some(j) = (from..base.len().min(from + 6)).find(|&j| alike(&base[j].text, &x.text)) {
+            by.push((i, base[j].time - x.time));
+            from = j + 1;
+        }
+    }
+    if by.len() < 4 {
+        return l;
+    }
+    // La mediana de las frases vecinas: un emparejado falso suelto no cuenta.
+    let shift = |i: usize| {
+        let at = by.partition_point(|x| x.0 < i);
+        let lo = at.saturating_sub(3).min(by.len().saturating_sub(5));
+        let mut d: Vec<f64> = by[lo..by.len().min(lo + 5)].iter().map(|x| x.1).collect();
+        d.sort_by(f64::total_cmp);
+        d[d.len() / 2]
+    };
+    let moves: Vec<f64> = (0..l.len()).map(shift).collect();
+    for (x, d) in l.iter_mut().zip(moves).filter(|(x, d)| x.time >= 0.0 && d.abs() > 700.0) {
+        x.time = (x.time + d).max(0.0);
+        x.end = x.end.map(|e| e + d);
+        for w in x.words.iter_mut().flatten() {
+            w.t = (w.t + d).max(0.0);
+        }
+    }
+    l.sort_by(|a, b| a.time.total_cmp(&b.time));
+    l
+}
+
+/// Letra para el vídeo que suena. YouTube Music hace de árbitro: corrige las
+/// que son de otra versión y da los tiempos cuando no hay otra. Con `dur` 0
+/// (remixes, directos) solo vale la suya.
+pub fn lyrics_for(title: &str, artists: &str, dur: f64, video: &str) -> Vec<LyricLine> {
+    let (base, other) = std::thread::scope(|s| {
+        let base = s.spawn(|| (!video.is_empty()).then(|| timed(video)).flatten());
+        let other = if dur > 0.0 { lyrics(title, artists, dur) } else { vec![] };
+        (base.join().ok().flatten(), other)
+    });
+    let Some(base) = base else { return other };
+    if other.iter().any(|l| l.time >= 0.0 && l.words.is_some()) {
+        return fit(other, &base);
+    }
+    estimate_words(base)
+}
+
 /// Letra con los mejores tiempos disponibles (por palabra si existen).
 pub fn lyrics(title: &str, artists: &str, dur: f64) -> Vec<LyricLine> {
     let (name, artist) = (clean_title(title), main_artist_lyrics(artists));
@@ -395,12 +538,28 @@ pub fn lyrics(title: &str, artists: &str, dur: f64) -> Vec<LyricLine> {
             return l;
         }
     }
+    let synced: Vec<Vec<LyricLine>> = sorted(&|r| has(r, "syncedLyrics"))
+        .into_iter()
+        .filter(|r| near(r) < 3000.0)
+        .take(9)
+        .map(|r| parse_lyrics(r["syncedLyrics"].as_str()))
+        .collect();
+    let base = agreed(synced);
     if let Some(l) = netease_words(&name, &artist, dur) {
-        return l;
+        return match &base {
+            Some(b) => retime(l, b),
+            None => l,
+        };
     }
-    let synced = sorted(&|r| has(r, "syncedLyrics"));
-    if let Some(b) = synced.iter().find(|r| near(r) < 8000.0).or(synced.first()) {
-        return estimate_words(parse_lyrics(b["syncedLyrics"].as_str()));
+    if let Some(b) = base {
+        return estimate_words(b);
+    }
+    // Solo hay letras de otra versión: sus tiempos no valen para este audio
+    // salvo que dure casi lo mismo; mejor sin sincronizar que adelantada.
+    let far = sorted(&|r| has(r, "syncedLyrics"));
+    if let Some(b) = far.first() {
+        let l = parse_lyrics(b["syncedLyrics"].as_str());
+        return if near(b) < 8000.0 { estimate_words(l) } else { l.into_iter().map(|x| LyricLine { time: -1.0, words: None, end: None, ..x }).collect() };
     }
     let plain = sorted(&|r| has(r, "plainLyrics"));
     plain.first().map(|b| parse_lyrics(b["plainLyrics"].as_str())).unwrap_or_default()

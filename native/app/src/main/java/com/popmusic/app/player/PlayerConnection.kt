@@ -3,7 +3,6 @@ package com.popmusic.app.player
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
-import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
@@ -15,7 +14,6 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.popmusic.app.data.recent.RecentStore
-import com.popmusic.app.data.youtube.YouTubeRepository
 import com.popmusic.app.domain.Song
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,9 +24,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.launch
-import java.util.concurrent.ConcurrentHashMap
 
 class PlayerConnection(private val context: Context) {
 
@@ -39,9 +35,6 @@ class PlayerConnection(private val context: Context) {
     private var lastRecordedId: String? = null
     private var playJob: Job? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private val prefetchPermits = kotlinx.coroutines.sync.Semaphore(6)
-    private val youtube = YouTubeRepository()
-    private val resolvedUrls = ConcurrentHashMap<String, Pair<String, Long>>()
 
     var onNearQueueEnd: (() -> Unit)? = null
 
@@ -64,12 +57,10 @@ class PlayerConnection(private val context: Context) {
 
         override fun onPlayerError(error: PlaybackException) {
             Log.e(TAG, "Error de reproduccion", error)
-            // PlaybackService es quien reintenta: invalida la URL cacheada y
-            // re-resuelve el audio. Aquí no duplicamos el reintento (competir
-            // con el servicio provocaba errores en cadena); solo reflejamos el
-            // error en la UI, que se limpia en cuanto el player vuelve a READY.
+            // PlaybackService decide qué hacer; aquí solo se muestra el motivo,
+            // que se limpia en cuanto el reproductor vuelve a READY.
             _state.value = _state.value.copy(
-                error = error.message ?: "No se pudo reproducir esta cancion",
+                error = error.reason(),
                 isBuffering = false,
             )
         }
@@ -149,39 +140,13 @@ class PlayerConnection(private val context: Context) {
         playJob = scope.launch {
             val safeIndex = startIndex.coerceIn(0, songs.lastIndex)
 
-            val items = songs.mapIndexed { index, song ->
-                song.toMediaItem(safeIndex, null)
-            }
+            val items = songs.map { it.toMediaItem() }
             if (controller !== mediaController) return@launch
 
             mediaController.setMediaItems(items, safeIndex, 0L)
             mediaController.prepare()
             mediaController.play()
         }
-    }
-
-    private suspend fun resolveUrl(videoId: String): String? {
-        val app = context.applicationContext as? com.popmusic.app.PoPMusicApplication
-        val local = app?.downloadRepository?.localFileFor(videoId)
-        if (local != null) {
-            return Uri.fromFile(local).toString()
-        }
-        val cached = resolvedUrls[videoId]
-        if (cached != null && SystemClock.elapsedRealtime() - cached.second < URL_TTL_MS) {
-            return cached.first
-        }
-        app?.audioUrlCache?.get(videoId)?.let { persisted ->
-            resolvedUrls[videoId] = persisted to SystemClock.elapsedRealtime()
-            return persisted
-        }
-        val url = runCatching { youtube.resolveAudioUrl(videoId) }
-            .onFailure { Log.w(TAG, "Could not resolve $videoId", it) }
-            .getOrNull()
-        if (!url.isNullOrBlank()) {
-            resolvedUrls[videoId] = url to SystemClock.elapsedRealtime()
-            app?.audioUrlCache?.put(videoId, url)
-        }
-        return url
     }
 
     fun addToQueue(songs: List<Song>) {
@@ -191,12 +156,17 @@ class PlayerConnection(private val context: Context) {
             pendingQueue = pendingQueue?.let { (queue, index) -> (queue + songs) to index }
             return
         }
-        mediaController.addMediaItems(songs.map { it.toMediaItem(APPEND_INDEX) })
+        mediaController.addMediaItems(songs.map { it.toMediaItem() })
         nearEndNotified = false
         val skipFrom = pendingSkipId ?: return
         pendingSkipId = null
         if (mediaController.currentMediaItem?.mediaId == skipFrom) {
-            mediaController.seekToNextMediaItem()
+            if (mediaController.hasNextMediaItem()) {
+                mediaController.seekToNextMediaItem()
+            } else {
+                // En aleatorio lo añadido puede caer antes de la actual.
+                mediaController.seekToDefaultPosition(mediaController.mediaItemCount - songs.size)
+            }
         }
     }
 
@@ -210,9 +180,6 @@ class PlayerConnection(private val context: Context) {
     }
 
     fun next() {
-        // Salto INMEDIATO. Resolver aquí la URL de destino bloqueaba el gesto
-        // 2-4 s con la canción anterior sonando. PlaybackService resuelve la
-        // pista entrante en onMediaItemTransition, fuera del hilo del gesto.
         Log.d("SkipPerf", "next @${SystemClock.elapsedRealtime()}")
         val mediaController = controller ?: return
         val nextIndex = mediaController.nextMediaItemIndex
@@ -286,13 +253,19 @@ class PlayerConnection(private val context: Context) {
     fun skipTo(index: Int) {
         val mediaController = controller ?: return
         if (index !in 0 until mediaController.mediaItemCount) return
-        // Igual que next/previous: el servicio resuelve la entrante al cambiar
-        // de pista, así que el salto de la sala también es instantáneo.
         mediaController.seekTo(index, 0L)
     }
 
-    fun currentPositionMs(): Long =
-        controller?.currentPosition?.coerceAtLeast(0L) ?: _positionMs.value
+    /** Posición del audio que sale ahora mismo; las letras dependen de ella. */
+    fun currentPositionMs(): Long {
+        val remote = controller
+        val live = PlaybackService.live
+        val exact = live?.takeIf {
+            it.applicationLooper.isCurrentThread &&
+                it.currentMediaItem?.mediaId == remote?.currentMediaItem?.mediaId
+        }
+        return (exact ?: remote)?.currentPosition?.coerceAtLeast(0L) ?: _positionMs.value
+    }
 
     fun stop() {
         controller?.stop()
@@ -334,71 +307,48 @@ class PlayerConnection(private val context: Context) {
 
     fun setShuffle(enabled: Boolean) {
         controller?.shuffleModeEnabled = enabled
-        if (enabled) {
-            prefetchAllQueue()
-        }
-    }
-
-    /** Precarga las URL de audio de toda la cola actual para que el aleatorio sea instantáneo. */
-    fun prefetchAllQueue() {
-        val mediaController = controller ?: return
-        val count = mediaController.mediaItemCount
-        val currentIndex = mediaController.currentMediaItemIndex
-        // La siguiente pista en orden de reproducción primero; el resto al azar.
-        val nextIndex = mediaController.nextMediaItemIndex
-        val order = buildList {
-            if (nextIndex in 0 until count && nextIndex != currentIndex) add(nextIndex)
-            addAll((0 until count).filter { it != currentIndex && it != nextIndex }.shuffled())
-        }
-        for (index in order) {
-            val uri = mediaController.getMediaItemAt(index).localConfiguration?.uri?.toString() ?: ""
-            if (!uri.contains("youtube.com/watch")) continue
-            scope.launch {
-                prefetchPermits.withPermit {
-                    val item = runCatching { mediaController.getMediaItemAt(index) }.getOrNull()
-                        ?: return@withPermit
-                    val resolved = resolveUrl(item.mediaId) ?: return@withPermit
-                    if (resolved == uri) return@withPermit
-                    runCatching {
-                        val current = mediaController.getMediaItemAt(index)
-                        if (current.mediaId == item.mediaId) {
-                            mediaController.replaceMediaItem(
-                                index,
-                                current.buildUpon().setUri(resolved).build(),
-                            )
-                        }
-                    }
-                }
-            }
-        }
     }
 
     fun clearError() {
         _state.value = _state.value.copy(error = null)
     }
 
-    private fun Song.toMediaItem(startIndex: Int, resolvedUrl: String? = null): MediaItem =
+    private fun Song.toMediaItem(): MediaItem =
         MediaItem.Builder()
             .setMediaId(id)
-            .setUri(resolvedUrl ?: streamUrl ?: "https://www.youtube.com/watch?v=$id")
+            .setUri(streamUrl ?: "https://www.youtube.com/watch?v=$id")
             .setMediaMetadata(
                 MediaMetadata.Builder()
                     .setTitle(title)
                     .setArtist(artist)
                     .setArtworkUri(thumbnailUrl?.let(Uri::parse))
                     .setIsPlayable(true)
-                    .setExtras(Bundle().apply { putInt(EXTRA_START_INDEX, startIndex) })
                     .build(),
             )
             .build()
+
+    /** Motivo legible: el mensaje propio si lo hay, sin nombres de clases. */
+    private fun PlaybackException.reason(): String =
+        generateSequence(cause) { it.cause }.take(6)
+            .mapNotNull { it.message }
+            .firstOrNull { it.startsWith("Esta canción") || it.startsWith("YouTube está") }
+            ?: "No se pudo reproducir esta canción"
 
     private fun maybeRequestMore(player: Player) {
         if (player.mediaItemCount == 0) {
             nearEndNotified = false
             return
         }
-        val threshold = (player.mediaItemCount - 5).coerceAtLeast(0)
-        val nearEnd = player.currentMediaItemIndex >= threshold
+        // Canciones que faltan en el orden real, también en aleatorio.
+        val timeline = player.currentTimeline
+        var index = player.currentMediaItemIndex
+        var left = 0
+        while (left < 5) {
+            index = timeline.getNextWindowIndex(index, player.repeatMode, player.shuffleModeEnabled)
+            if (index < 0) break
+            left++
+        }
+        val nearEnd = left < 5 && player.repeatMode == Player.REPEAT_MODE_OFF
         if (nearEnd && !nearEndNotified) {
             nearEndNotified = true
             onNearQueueEnd?.invoke()
@@ -489,10 +439,6 @@ class PlayerConnection(private val context: Context) {
     }
 
     companion object {
-        /** Canciones añadidas al final: no hay pista inicial que resolver. */
-        const val APPEND_INDEX = -1
-        const val EXTRA_START_INDEX = "com.popmusic.app.START_INDEX"
         private const val TAG = "PlayerConnection"
-        private const val URL_TTL_MS = 20 * 60 * 1000L
     }
 }

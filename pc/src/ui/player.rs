@@ -28,6 +28,11 @@ pub fn bar(app: &mut App, ctx: &egui::Context, r: Rect, k: f32) {
                 app.cx.cmd(Cmd::Seek(g as f64 * app.cx.snap.dur));
             }
             ctx.data_mut(|d| d.remove::<f32>(id));
+        } else if seek.clicked()
+            && let Some(p) = seek.interact_pointer_pos()
+        {
+            // Un clic en el fondo lleva la canción a ese punto.
+            app.cx.cmd(Cmd::Seek(at(p.x) as f64 * app.cx.snap.dur));
         }
         let mut s = app.cx.pane_style(24.0, k);
         s.progress = ghost.unwrap_or(app.cx.snap.progress());
@@ -364,7 +369,8 @@ pub fn full(app: &mut App, ctx: &egui::Context, all: Rect, k: f32, back: (Arc<Ba
     let snap = app.cx.snap.clone();
     if app.ly.id != t.id && !snap.loading {
         let (a, b, d) = (t.title.clone(), t.artists.clone(), if snap.dur > 0.0 { snap.dur } else { t.duration_ms });
-        app.ly = Lyrics { id: t.id.clone(), job: Some(Job::run(ctx, move || net::lyrics(&a, &b, d))), ..Default::default() };
+        let v = crate::audio::video(&t);
+        app.ly = Lyrics { id: t.id.clone(), job: Some(Job::run(ctx, move || net::lyrics_for(&a, &b, d, &v))), ..Default::default() };
     } else if app.ly.id != t.id {
         app.ly = Lyrics { job: None, ..Default::default() };
     }

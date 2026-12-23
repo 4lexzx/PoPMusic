@@ -381,7 +381,7 @@ private fun DrawScope.lines(t: Float, a: Color, b: Color, path: Path) {
             val py = y + amplitude * envelope * sin(fraction * TAU * 1.4f + t * 0.45f + i * 0.5f)
             if (s == 0) path.moveTo(0f, py) else path.lineTo(size.width * fraction, py)
         }
-        drawPath(path, b.copy(alpha = 0.34f - abs(i - 3) * 0.07f), style = Stroke(size.minDimension / 320f))
+        drawPath(path, b.copy(alpha = 0.17f - abs(i - 3) * 0.035f), style = Stroke(size.minDimension / 320f))
     }
 }
 

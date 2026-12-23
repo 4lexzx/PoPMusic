@@ -30,6 +30,7 @@ class LyricsViewModel(application: Application) : AndroidViewModel(application) 
     private var durationMs = 0L
     private var translationJob: Job? = null
     private var artistJob: Job? = null
+    private var lyricsJob: Job? = null
 
     var lyrics by mutableStateOf<Lyrics?>(null)
         private set
@@ -76,14 +77,24 @@ class LyricsViewModel(application: Application) : AndroidViewModel(application) 
         artistInfo = null
         artistInfoLoading = false
         albumDisplay = null
+        // Sin esto, la letra de la canción anterior llegaba tarde y pisaba a esta.
+        lyricsJob?.cancel()
+        translationJob?.cancel()
+        // La duración real decide qué letra encaja: se espera a tenerla.
+        if (durationMs <= 0L) {
+            isLoading = true
+            error = null
+            return
+        }
 
-        viewModelScope.launch {
+        lyricsJob = viewModelScope.launch {
             isLoading = true
             error = null
 
             lyrics = runCatching {
                 repository.load(songId, title, artist, durationMs)
             }.onFailure {
+                if (it is kotlinx.coroutines.CancellationException) throw it
                 error = it.message ?: "No se pudieron cargar las letras"
             }.getOrNull()
 

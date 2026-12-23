@@ -64,7 +64,6 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val usedThemeQueries: MutableSet<String> =
         java.util.Collections.synchronizedSet(mutableSetOf())
     private val themeQueue = ArrayDeque<DiscoverTheme>()
-    private var themeRefills = 0
     private var emptyRounds = 0
 
     @Volatile
@@ -100,6 +99,14 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         val query: String,
         val podcasts: Boolean = false,
     )
+
+    /** Deja averiguado el audio de lo primero que se ve, para que suene antes. */
+    private fun warmFirst(sections: List<HomeSection>, taste: TasteRecommendations) {
+        val ids = taste.songs.take(2) + sections.take(2).flatMap { it.songs.take(2) }
+        viewModelScope.launch(Dispatchers.IO) {
+            getApplication<PoPMusicApplication>().audioUrlCache.warm(ids.map { it.id })
+        }
+    }
 
     init {
         android.util.Log.d("StartupPerf", "HomeViewModel init START")
@@ -140,6 +147,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     runCatching { repository.trendingMusic() }.getOrDefault(emptyList())
                 }
             chart = ContentFilters.musicOnly(chartSongs)
+            getApplication<PoPMusicApplication>().audioUrlCache.warm(chart.take(4).map { it.id })
         }
     }
 
@@ -160,56 +168,72 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         return savedAt > 0L && System.currentTimeMillis() - savedAt < CACHE_TTL_MS
     }
 
+    /** Sin conexión no se insiste hasta este momento. */
+    private var retryAt = 0L
+
     fun loadMore() {
         if (moreJob?.isActive == true) return
-        if (_state.value.discoverEnded) return
+        if (android.os.SystemClock.elapsedRealtime() < retryAt) return
         if (!tastePrefs.playback.value.showDiscoverSections) {
             _state.value = _state.value.copy(isLoadingMore = false, discoverEnded = true)
             return
         }
         val theme = nextTheme()
-        if (theme == null) {
-            _state.value = _state.value.copy(discoverEnded = true, isLoadingMore = false)
-            return
-        }
         moreJob = viewModelScope.launch {
             _state.value = _state.value.copy(isLoadingMore = true)
             val songs = runCatching {
                 recommendations.discoverSongs(theme.queries, seenIds, DISCOVER_CARDS)
             }.getOrDefault(emptyList())
-            _state.value = _state.value.copy(isLoadingMore = false)
-            if (songs.isEmpty()) {
-                emptyRounds++
-                if (emptyRounds >= 2) {
-                    _state.value = _state.value.copy(discoverEnded = true)
+            usedThemeQueries.addAll(theme.queries)
+            if (songs.size < 4) {
+                // Sin red fallan todas: se espera un poco y se vuelve a probar.
+                if (++emptyRounds >= 3) {
+                    emptyRounds = 0
+                    usedThemeQueries.clear()
+                    retryAt = android.os.SystemClock.elapsedRealtime() + 4_000L
+                    kotlinx.coroutines.delay(4_000L)
                 }
+                moreJob = null
+                _state.value = _state.value.copy(isLoadingMore = false)
                 return@launch
             }
             emptyRounds = 0
-            usedThemeQueries.addAll(theme.queries)
             seenIds.addAll(songs.map { it.id })
+            warmCovers(songs)
             _state.value = _state.value.copy(
+                isLoadingMore = false,
                 discoverSections = _state.value.discoverSections +
                     HomeSection(theme.title, songs),
             )
         }
     }
 
-    private fun nextTheme(): DiscoverTheme? {
+    /** Baja las portadas antes de que la sección llegue a la pantalla. */
+    private fun warmCovers(songs: List<Song>) {
+        val context = getApplication<Application>()
+        val loader = coil3.SingletonImageLoader.get(context)
+        songs.mapNotNull { it.thumbnailUrl }.forEach { url ->
+            loader.enqueue(coil3.request.ImageRequest.Builder(context).data(url).size(400, 400).build())
+        }
+    }
+
+    /** Siempre hay otro tema: al gastarlos todos se empieza de nuevo. */
+    private fun nextTheme(): DiscoverTheme {
         if (themeQueue.isEmpty()) {
-            if (themeRefills >= MAX_THEME_REFILLS) return null
-            val fresh = recommendations.discoverThemes(
+            fun themes() = recommendations.discoverThemes(
                 library.state.value,
                 tastePrefs.taste.value.genres,
                 tastePrefs.taste.value.artists,
             )
+            themeQueue += themes()
                 .filter { theme -> theme.queries.none { it in usedThemeQueries } }
-                .shuffled()
-            if (fresh.isEmpty()) return null
-            themeRefills++
-            themeQueue.addAll(fresh)
+                .ifEmpty {
+                    usedThemeQueries.clear()
+                    seenIds.clear()
+                    themes().shuffled()
+                }
         }
-        return themeQueue.removeFirstOrNull()
+        return themeQueue.removeFirst()
     }
 
     fun load() {
@@ -283,6 +307,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                             saveCache(loaded, taste)
                         }
                     }
+                    warmFirst(loaded, taste)
                     loadMore()
                 }
                 .onFailure {
@@ -344,6 +369,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 sections = restored.first,
                 taste = restored.second,
             )
+            warmFirst(restored.first, restored.second)
         }
         android.util.Log.d("StartupPerf", "HomeViewModel.restoreCache ${android.os.SystemClock.uptimeMillis() - start}ms")
     }
@@ -438,7 +464,6 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         const val CARDS_PER_SECTION = 8
         const val CACHE_TTL_MS = 30L * 60L * 1000L
         const val DISCOVER_CARDS = 8
-        const val MAX_THEME_REFILLS = 3
 
         val QUERIES = listOf(
             EditorialQuery("Pop en español", "pop en español exitos"),

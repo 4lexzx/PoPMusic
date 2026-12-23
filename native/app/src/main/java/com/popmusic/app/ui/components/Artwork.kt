@@ -1,5 +1,6 @@
 package com.popmusic.app.ui.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,7 +27,7 @@ fun Artwork(
 ) {
     val shape = RoundedCornerShape(cornerRadius)
     Box(
-        modifier = modifier.clip(shape),
+        modifier = modifier.clip(shape).background(Color.White.copy(alpha = 0.06f)),
         contentAlignment = Alignment.Center,
     ) {
         if (url != null) {

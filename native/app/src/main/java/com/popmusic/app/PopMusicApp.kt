@@ -59,6 +59,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -166,6 +167,10 @@ fun PopMusicApp() {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
+    var tabRoute by rememberSaveable { mutableStateOf<String?>(Routes.HOME) }
+    LaunchedEffect(currentRoute) {
+        if (currentRoute in setOf(Routes.HOME, Routes.LIBRARY, Routes.RECOGNIZE, Routes.SEARCH)) tabRoute = currentRoute
+    }
     val isFullScreen = currentRoute == Routes.NOW_PLAYING ||
         currentRoute == Routes.MUSIC_FLOW ||
         currentRoute == Routes.LYRICS ||
@@ -420,6 +425,7 @@ fun PopMusicApp() {
                 AppBackground(
                     settings = backgroundSettings,
                     modifier = Modifier.fillMaxSize(),
+                    running = currentRoute !in setOf(Routes.NOW_PLAYING, Routes.LYRICS, Routes.SONG_INFO),
                 )
                 // Fotograma de la pantalla anterior: queda entre el
                 // fondo y el Scaffold, de modo que se ve mientras el
@@ -833,6 +839,13 @@ fun PopMusicApp() {
                                 onLyricsStyleChange = { style ->
                                     app.preferences.updatePlayback { it.copy(lyricsStyle = style) }
                                 },
+                                lyricsEffect = playbackSettings.lyricsEffect,
+                                onLyricsEffectChange = { effect ->
+                                    app.preferences.updatePlayback { it.copy(lyricsEffect = effect) }
+                                },
+                                onSeek = playerViewModel::seekTo,
+                                onTogglePlay = { playerViewModel.togglePlayPause() },
+                                ambientMotion = playbackSettings.ambientMotion,
                             )
                         }
                         composable(Routes.SONG_INFO) {
@@ -865,6 +878,9 @@ fun PopMusicApp() {
                                     playerViewModel.play(songs, startIndex)
                                     openPlayer()
                                 },
+                                onOpenHistory = { navController.navigate(Routes.HISTORY) },
+                                onOpenTastes = { navController.navigate(Routes.TASTES) },
+                                onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                                 onOpenAuth = { navController.navigate(Routes.AUTH) },
                                 onSignOut = {
                                     shareScope.launch { app.authRepository.signOut() }
@@ -914,8 +930,9 @@ fun PopMusicApp() {
                 CompositionLocalProvider(
                     LocalAppBackdrop provides overlayBackdrop,
                 ) {
+                    // Dentro de una playlist o de Cuenta sigue marcada su pestaña.
                     PoPBottomBar(
-                        currentRoute = currentRoute,
+                        currentRoute = tabRoute,
                         inline = navInline,
                         onExpand = { navInline = false },
                         miniVisible = playerState.mediaId.isNotBlank(),

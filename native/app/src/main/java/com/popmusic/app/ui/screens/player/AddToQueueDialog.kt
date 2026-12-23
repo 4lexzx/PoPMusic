@@ -1,5 +1,6 @@
 package com.popmusic.app.ui.screens.player
 
+import com.popmusic.app.ui.components.MusicLoader
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -20,7 +21,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -113,7 +113,7 @@ fun AddToQueueDialog(
             when {
                 searching -> {
                     Box(Modifier.fillMaxWidth().padding(16.dp), Alignment.Center) {
-                        CircularProgressIndicator(color = Ink)
+                        MusicLoader(size = 30.dp, color = Ink)
                     }
                 }
 

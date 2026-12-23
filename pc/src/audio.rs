@@ -133,7 +133,7 @@ fn key(t: &Track) -> String {
     format!("{}|{}", t.artists, t.title).to_lowercase()
 }
 fn cache_file() -> PathBuf {
-    store::dir().join("audio-m4a.json")
+    store::dir().join("audio-v2.json")
 }
 
 /// `play`: lo pidió el usuario; las precargas en marcha se detienen para que
@@ -203,6 +203,12 @@ pub fn cached(t: &Track) -> bool {
     r.load();
     r.url(&key(t)).is_some()
 }
+/// Vídeo de YouTube del que sale su audio, si ya se conoce.
+pub fn video(t: &Track) -> String {
+    let mut r = RES.lock().unwrap();
+    r.load();
+    r.cache.get(&key(t)).map(|h| h.id.clone()).unwrap_or_default()
+}
 /// ¿Merece la pena buscarla por adelantado?
 pub fn worth(t: &Track) -> bool {
     !cached(t) && !RES.lock().unwrap().failed.contains(&key(t))
@@ -234,7 +240,7 @@ pub fn resolve_many(ts: &[Track]) -> bool {
             return false;
         }
         let known = RES.lock().unwrap().cache.get(&key(t)).map(|h| h.id.clone()).filter(|i| !i.is_empty() && !bad.contains(i));
-        let id = known.or_else(|| search_video(&format!("{} {} official audio", t.artists, t.title), t.duration_ms, &bad, None).ok().flatten());
+        let id = known.or_else(|| find_video(t, &bad, None).ok().flatten());
         if let Some(i) = id {
             remember(t, &i);
             todo.push((i, key(t)));
@@ -289,7 +295,7 @@ fn extract(t: &Track, known: Option<String>, play: Option<u64>) -> Res<(String, 
     let q = format!("{} {} official audio", t.artists, t.title);
     let id = known.or_else(|| {
         let bad = RES.lock().unwrap().bad.clone();
-        let i = search_video(&q, t.duration_ms, &bad, play).ok().flatten()?;
+        let i = find_video(t, &bad, play).ok().flatten()?;
         remember(t, &i);
         Some(i)
     });
@@ -383,8 +389,7 @@ fn walk_videos(v: &Value, out: &mut Vec<(String, f64)>) {
         _ => {}
     }
 }
-fn search_video(q: &str, expected: f64, bad: &HashSet<String>, play: Option<u64>) -> Res<Option<String>> {
-    let body = json!({ "context": { "client": { "clientName": "WEB", "clientVersion": "2.20250310.00.00", "hl": "en", "gl": "US" } }, "query": q });
+fn ask(url: &str, body: Value, play: Option<u64>) -> Res<Value> {
     // De una en una: varias a la vez hacen que YouTube corte el servicio.
     static ONE: Mutex<()> = Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
@@ -395,8 +400,8 @@ fn search_video(q: &str, expected: f64, bad: &HashSet<String>, play: Option<u64>
     if paused() {
         return Err("en pausa".into());
     }
-    trace(format_args!("busca {q}"));
-    let mut r = net::AGENT.post("https://www.youtube.com/youtubei/v1/search?prettyPrint=false").send_json(body).map_err(|e| {
+    trace(format_args!("busca {}", body["query"]));
+    let mut r = net::AGENT.post(url).send_json(body).map_err(|e| {
         if matches!(e, ureq::Error::StatusCode(403 | 429)) {
             PAUSED_UNTIL.store(now_ms() as u64 + 30 * 60_000, Ordering::Relaxed);
         }
@@ -404,7 +409,70 @@ fn search_video(q: &str, expected: f64, bad: &HashSet<String>, play: Option<u64>
         e.to_string()
     })?;
     trace(format_args!("busca ok"));
-    let v: Value = r.body_mut().with_config().limit(20 << 20).read_json().map_err(|e| e.to_string())?;
+    r.body_mut().with_config().limit(20 << 20).read_json().map_err(|e| e.to_string())
+}
+/// Primero YouTube Music: ahí está la grabación del disco, con la que coinciden
+/// las letras. Un videoclip suele traer una introducción que las descuadra.
+fn find_video(t: &Track, bad: &HashSet<String>, play: Option<u64>) -> Res<Option<String>> {
+    let body = json!({
+        "context": { "client": { "clientName": "WEB_REMIX", "clientVersion": "1.20250310.01.00", "hl": "en", "gl": "US" } },
+        "query": format!("{} {}", t.artists, t.title),
+        "params": "EgWKAQIIAWoKEAkQBRAKEAMQBA==",
+    });
+    match ask("https://music.youtube.com/youtubei/v1/search?prettyPrint=false", body, play) {
+        Ok(v) => {
+            let mut list = vec![];
+            walk_songs(&v, &mut list);
+            list.retain(|s| !bad.contains(&s.id));
+            if let Some(id) = pick_song(&list, t) {
+                return Ok(Some(id));
+            }
+        }
+        Err(e) if e == STOPPED => return Err(e),
+        Err(_) => {}
+    }
+    search_video(&format!("{} {} official audio", t.artists, t.title), t.duration_ms, bad, play)
+}
+pub struct Found {
+    pub id: String,
+    pub title: String,
+    pub info: String,
+    pub dur: f64,
+}
+fn walk_songs(v: &Value, out: &mut Vec<Found>) {
+    match v {
+        Value::Array(a) => a.iter().for_each(|x| walk_songs(x, out)),
+        Value::Object(o) => {
+            if let Some(r) = o.get("musicResponsiveListItemRenderer")
+                && let Some(id) = r["playlistItemData"]["videoId"].as_str()
+            {
+                let col = |i: usize| -> String {
+                    let runs = &r["flexColumns"][i]["musicResponsiveListItemFlexColumnRenderer"]["text"]["runs"];
+                    runs.as_array().map(|a| a.iter().filter_map(|x| x["text"].as_str()).collect()).unwrap_or_default()
+                };
+                let info = col(1);
+                let dur = info.rsplit('•').map(parse_dur).find(|d| *d > 0.0).unwrap_or(0.0);
+                out.push(Found { id: id.into(), title: col(0), info, dur });
+            }
+            o.values().for_each(|x| walk_songs(x, out));
+        }
+        _ => {}
+    }
+}
+/// La misma canción, del mismo artista y con la misma duración (±4 s).
+pub fn pick_song(list: &[Found], t: &Track) -> Option<String> {
+    use crate::text::{main_artist, norm_tight, similar};
+    let artist = norm_tight(&main_artist(&t.artists));
+    let far = |s: &Found| if t.duration_ms > 0.0 { (s.dur - t.duration_ms).abs() } else { 0.0 };
+    list.iter()
+        .filter(|s| far(s) <= 4000.0 && similar(&s.title, &t.title) >= 0.5)
+        .filter(|s| artist.is_empty() || norm_tight(&s.info).contains(&artist))
+        .min_by(|a, b| far(a).total_cmp(&far(b)))
+        .map(|s| s.id.clone())
+}
+fn search_video(q: &str, expected: f64, bad: &HashSet<String>, play: Option<u64>) -> Res<Option<String>> {
+    let body = json!({ "context": { "client": { "clientName": "WEB", "clientVersion": "2.20250310.00.00", "hl": "en", "gl": "US" } }, "query": q });
+    let v = ask("https://www.youtube.com/youtubei/v1/search?prettyPrint=false", body, play)?;
     let mut list = vec![];
     walk_videos(&v, &mut list);
     list.retain(|(i, d)| *d > 0.0 && *d <= 1_200_000.0 && !bad.contains(i));
@@ -420,7 +488,8 @@ pub fn pick_video(list: &[(String, f64)], expected: f64) -> Option<String> {
             if d < diff {
                 (best, diff) = (v, d);
             }
-            if diff <= 20_000.0 {
+            // Con 3 s basta; si no lo hay, el más parecido de todos.
+            if diff <= 3_000.0 {
                 break;
             }
         }

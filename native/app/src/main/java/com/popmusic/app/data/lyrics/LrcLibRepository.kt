@@ -100,7 +100,17 @@ class LrcLibRepository {
                 LyricsMatcher.penalty(version, title, artist, track, trackArtist)
             val text = lyrics.lines.joinToString(" ") { it.text }
                 .ifBlank { lyrics.plainText.orEmpty() }
-            found += LyricsMatcher.Candidate(index, track, trackArtist, text, score) to lyrics
+            // Los tiempos de una grabación con otra duración irían adelantados
+            // o atrasados: de esa solo se aprovecha el texto.
+            val fits = if (durationDiff <= MAX_TIMING_DIFF) {
+                lyrics
+            } else {
+                lyrics.copy(
+                    lines = emptyList(),
+                    plainText = lyrics.plainText ?: lyrics.lines.joinToString("\n") { it.text },
+                )
+            }
+            found += LyricsMatcher.Candidate(index, track, trackArtist, text, score) to fits
         }
 
         val synced = found.filter { it.second.lines.isNotEmpty() }
@@ -236,6 +246,7 @@ class LrcLibRepository {
 
     private companion object {
         const val TAG = "LrcLib"
+        const val MAX_TIMING_DIFF = 4.0
         const val UNKNOWN_DURATION_PENALTY = 20.0
         const val USER_AGENT = "PoPMusic/0.1 (https://github.com/4lexzx/PoPMusic)"
         val OFFSET_TAG = Regex("\\[offset:\\s*([+-]?\\d+)\\s*]", RegexOption.IGNORE_CASE)

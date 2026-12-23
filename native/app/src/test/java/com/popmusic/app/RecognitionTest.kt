@@ -34,6 +34,24 @@ class RecognitionTest {
         }
     }
 
+    /** Remixes: si a velocidad normal no sale, se prueban las otras. */
+    @Test fun velocidades() = runBlocking {
+        val dir = System.getenv("POP_SPEED")?.let(::File)
+        assumeTrue(dir?.isDirectory == true)
+        val repository = RecognitionRepository()
+        dir!!.listFiles { f -> f.extension == "pcm" }!!.sorted().forEach { file ->
+            val shorts = ShortArray((file.length() / 2).toInt())
+            ByteBuffer.wrap(file.readBytes()).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(shorts)
+            for (speed in floatArrayOf(1f) + AudioFingerprint.SPEEDS) {
+                val print = AudioFingerprint.ofLast(shorts, shorts.size, 9_000, speed)
+                val result = repository.recognize(print.encode(), print.totalMs)
+                Thread.sleep(1500)
+                println("RECO ${file.name} x$speed -> $result")
+                if (result !is RecognitionRepository.Result.NoMatch) break
+            }
+        }
+    }
+
     /** Búsqueda real de videos; solo con POP_PCM definido (usa red). */
     @Test fun videos() = runBlocking {
         assumeTrue(System.getenv("POP_PCM") != null)

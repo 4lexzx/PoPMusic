@@ -1,5 +1,8 @@
 package com.popmusic.app.ui.screens.search
 
+import com.popmusic.app.ui.theme.Ink
+import com.popmusic.app.ui.components.MusicLoader
+import com.popmusic.app.ui.components.panel
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,7 +35,6 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -101,6 +103,7 @@ fun SearchScreen(
         ) {
             PopIconButton(
                 icon = Icons.Rounded.ArrowBack,
+                filled = true,
                 contentDescription = "Volver",
                 onClick = onBack,
             )
@@ -116,10 +119,7 @@ fun SearchScreen(
                         .weight(1f),
                     contentAlignment = Alignment.Center,
                 ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(28.dp),
-                        strokeWidth = 2.dp,
-                    )
+                    MusicLoader(size = 34.dp, color = Ink)
                 }
             }
 
@@ -304,8 +304,8 @@ private fun SearchPill(viewModel: SearchViewModel, modifier: Modifier = Modifier
         colors = OutlinedTextFieldDefaults.colors(
             focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
             unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-            focusedBorderColor = Color.Transparent,
-            unfocusedBorderColor = Color.Transparent,
+            focusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
+            unfocusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
             disabledBorderColor = Color.Transparent,
             errorBorderColor = Color.Transparent,
         ),
@@ -342,10 +342,7 @@ private fun BrowseContent(
                         .height(220.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(26.dp),
-                        strokeWidth = 2.dp,
-                    )
+                    MusicLoader(size = 34.dp, color = Ink)
                 }
             }
         } else if (chartSongs.isEmpty()) {
@@ -361,7 +358,8 @@ private fun BrowseContent(
                 Column(modifier = Modifier.enterOnVisible()) {
                     Text(
                         text = "Tendencias",
-                        style = MaterialTheme.typography.headlineSmall,
+                        style = MaterialTheme.typography.titleLarge,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -374,9 +372,7 @@ private fun BrowseContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(20.dp))
-                        .background(
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
-                        ),
+                        .panel(RoundedCornerShape(20.dp), 0.45f),
                 ) {
                     chartSongs.forEachIndexed { index, song ->
                         ChartRow(
@@ -468,7 +464,8 @@ private fun BrowseContent(
                         Spacer(Modifier.height(10.dp))
                         Text(
                             text = "Artistas en tendencia",
-                            style = MaterialTheme.typography.headlineSmall,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
                         )
                         Spacer(Modifier.height(12.dp))
                     }

@@ -1,5 +1,6 @@
 package com.popmusic.app.ui.navigation
 
+import com.popmusic.app.ui.components.solidPanel
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -224,8 +225,7 @@ private fun NavGlass(
     } else {
         Box(
             modifier = modifier
-                .background(Surface3, shape)
-                .border(1.dp, Faint.copy(alpha = 0.30f), shape),
+                .solidPanel(shape),
             content = content,
         )
     }

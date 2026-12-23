@@ -41,7 +41,8 @@ class YouTubeThumbnailInterceptor : Interceptor {
             else -> return chain.proceed()
         }
 
-        for (target in upgradeTargets(url)) {
+        val pixels = (chain.size.width as? coil3.size.Dimension.Pixels)?.px ?: Int.MAX_VALUE
+        for (target in upgradeTargets(url, pixels)) {
             if (target in unavailable) continue
             val result = chain.withRequest(request.newBuilder().data(target).build()).proceed()
             if (result !is ErrorResult) {
@@ -75,6 +76,9 @@ class YouTubeThumbnailInterceptor : Interceptor {
     private companion object {
         const val TAG = "ThumbHD"
 
+        /** Hasta aquí es una miniatura de fila. */
+        const val SMALL_PX = 200
+
         /** i.ytimg.com/vi/<id>/<algo>.jpg[?firma] → candidatas en orden de calidad. */
         private val YT_THUMB: Pattern = Pattern.compile(
             "^https?://(?:i\\.ytimg\\.com|img\\.youtube\\.com)/vi(?:_webp)?/([A-Za-z0-9_-]{6,})/([^/?#]+)",
@@ -92,22 +96,28 @@ class YouTubeThumbnailInterceptor : Interceptor {
         private val unavailable: MutableSet<String> =
             Collections.synchronizedSet(mutableSetOf())
 
-        fun upgradeTargets(url: String): List<String> {
+        /**
+         * Candidatas según lo que ocupa en pantalla: bajar 1280×720 para una
+         * fila de 50 dp dejaba las listas en negro varios segundos.
+         */
+        fun upgradeTargets(url: String, pixels: Int): List<String> {
             val yt = YT_THUMB.matcher(url)
             if (yt.lookingAt()) {
                 val id = yt.group(1)
                 val current = quality(yt.group(2))
+                // La de 320×180 no trae las franjas negras de hq y sd.
+                if (pixels <= SMALL_PX) return listOf("https://i.ytimg.com/vi/$id/mqdefault.jpg")
                 val candidates = if (current == 0) {
                     // Formato desconocido: solo se propone 720p, por si acaso
                     // la original ya es mejor (p. ej. un fotograma a 1080p).
                     listOf("maxresdefault.jpg")
                 } else {
-                    listOf("maxresdefault.jpg", "sddefault.jpg")
+                    listOf("maxresdefault.jpg", "hq720.jpg", "sddefault.jpg")
                         .filter { quality(it) > current }
                 }
                 return candidates.map { "https://i.ytimg.com/vi/$id/$it" }
             }
-            googleHdTargets(url)?.let { return it }
+            googleHdTargets(url, pixels)?.let { return it }
             return emptyList()
         }
 
@@ -132,7 +142,7 @@ class YouTubeThumbnailInterceptor : Interceptor {
          * pequeña la devuelve tal cual (no escala hacia arriba). Devuelve
          * `null` si la URL no es de un host de Google.
          */
-        fun googleHdTargets(url: String): List<String>? {
+        fun googleHdTargets(url: String, pixels: Int): List<String>? {
             if (!G_AVATAR.matcher(url).lookingAt()) return null
             val base = when {
                 SIZE_W.matcher(url).find() -> url.substring(
@@ -148,7 +158,12 @@ class YouTubeThumbnailInterceptor : Interceptor {
             val current = currentGoogleSize(url)
             // "=w0-h0" / "=s0" piden el original: no se toca.
             if (current == 0 && (url.contains("=w0-h0") || url.contains("=s0"))) return null
-            return listOf(1024, 512)
+            val wanted = when {
+                pixels <= SMALL_PX -> listOf(226)
+                pixels <= 560 -> listOf(544)
+                else -> listOf(1024, 544)
+            }
+            return wanted
                 .filter { it > current }
                 .map { base + "=w$it-h$it-l90-rj" }
         }
@@ -178,5 +193,18 @@ fun newImageLoader(context: android.content.Context): ImageLoader =
         // Fundido al aparecer cada foto (no se aplica si sale de la caché
         // de memoria, así que el scroll no parpadea).
         .crossfade(200)
-        .components { add(YouTubeThumbnailInterceptor()) }
+        .components {
+            add(YouTubeThumbnailInterceptor())
+            add(
+                coil3.network.okhttp.OkHttpNetworkFetcherFactory(
+                    callFactory = {
+                        okhttp3.OkHttpClient.Builder()
+                            // De serie son 5 a la vez por servidor, y todas
+                            // las portadas vienen del mismo.
+                            .dispatcher(okhttp3.Dispatcher().apply { maxRequestsPerHost = 20 })
+                            .build()
+                    },
+                ),
+            )
+        }
         .build()

@@ -1,5 +1,6 @@
 package com.popmusic.app.ui.screens.flow
 
+import com.popmusic.app.ui.components.DownloadButton
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -54,7 +55,6 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Subtitles
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -91,6 +91,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.popmusic.app.domain.indexAt
 import com.popmusic.app.domain.LyricLine
 import com.popmusic.app.domain.Song
 import com.popmusic.app.player.PlayerUiState
@@ -348,7 +349,7 @@ private fun FlowPage(
             val lines = lyrics?.lines.orEmpty()
             if (lines.isNotEmpty()) {
                 val position = (positionMs - offsetMs).coerceAtLeast(0L)
-                val index = lines.indexOfLast { it.timeMs <= position }
+                val index = lines.indexAt(position)
                 FlowLyrics(
                     lines = lines,
                     currentIndex = index,
@@ -494,14 +495,7 @@ private fun FlowAction(
         modifier = modifier
             .size(46.dp)
             .clip(CircleShape)
-            .background(
-                if (active) tint.copy(alpha = 0.22f) else Surface3.copy(alpha = 0.75f),
-            )
-            .border(
-                width = 1.dp,
-                color = if (active) tint.copy(alpha = 0.45f) else Ink.copy(alpha = 0.20f),
-                shape = CircleShape,
-            )
+            .background(Ink.copy(alpha = if (active) 0.26f else 0.10f))
             .clickable(
                 interactionSource = interaction,
                 indication = ripple(bounded = false, radius = 23.dp),
@@ -526,27 +520,13 @@ private fun FlowDownloadAction(
     progress: Float?,
     onClick: () -> Unit,
 ) {
-    Box(contentAlignment = Alignment.Center) {
-        FlowAction(
-            icon = if (isDownloaded) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
-            description = when {
-                progress != null -> "Descargando"
-                isDownloaded -> "Descargada"
-                else -> "Descargar"
-            },
-            tint = if (isDownloaded) Accent else Color.White,
-            active = isDownloaded,
-            onClick = onClick,
-        )
-        if (progress != null) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(40.dp),
-                strokeWidth = 2.dp,
-                color = Color.White,
-                trackColor = Color.White.copy(alpha = 0.16f),
-            )
-        }
-    }
+    DownloadButton(
+        downloaded = isDownloaded,
+        progress = progress,
+        onClick = onClick,
+        size = 44.dp,
+        iconSize = 22.dp,
+    )
 }
 
 /** Menú emergente "más opciones" (cristal, igual que el del reproductor). */

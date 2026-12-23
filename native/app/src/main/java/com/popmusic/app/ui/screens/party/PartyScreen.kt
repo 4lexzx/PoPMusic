@@ -205,7 +205,7 @@ private fun JoinContent(
     viewModel: PartyViewModel,
 ) {
     val connecting = state.status == PartyStatus.CONNECTING
-    val cardShape = RoundedCornerShape(24.dp)
+    val clipboard = LocalClipboardManager.current
 
     Column(
         modifier = Modifier
@@ -213,106 +213,69 @@ private fun JoinContent(
             .verticalScroll(rememberScrollState())
             .imePadding()
             .padding(horizontal = 16.dp)
-            .padding(top = 8.dp, bottom = 170.dp),
+            .padding(top = 4.dp, bottom = 170.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(cardShape)
-                .background(Brush.verticalGradient(listOf(Surface3, Surface2)))
-                .border(1.dp, Ink.copy(alpha = 0.06f), cardShape)
-                .padding(20.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().height(64.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // Tres oyentes solapados: la idea de la sala de un vistazo.
-                listOf(Icons.Rounded.Groups, Icons.Rounded.GraphicEq, Icons.Rounded.QueueMusic)
-                    .forEachIndexed { index, icon ->
-                        Box(
-                            modifier = Modifier
-                                .offset(x = (-12 * index).dp)
-                                .size(56.dp)
-                                .clip(CircleShape)
-                                .background(if (index == 0) Ink else LineStrong)
-                                .border(3.dp, Surface3, CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                tint = if (index == 0) OnInk else Ink,
-                                modifier = Modifier.size(25.dp),
-                            )
-                        }
-                    }
-            }
-            Spacer(Modifier.height(16.dp))
-            Text(
-                text = "Escucha con tus amigos",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                color = Ink,
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "La misma música, al mismo tiempo. Cualquiera puede pausar, " +
-                    "saltar o añadir canciones.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = Muted,
-            )
-            Spacer(Modifier.height(20.dp))
-            PrimaryAction(
-                text = "Crear sala",
-                icon = Icons.Rounded.Add,
-                enabled = !connecting,
-                onClick = viewModel::createRoom,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-
-        Spacer(Modifier.height(12.dp))
+        Listeners(active = connecting)
+        Text(
+            text = "Escuchen lo mismo, a la vez",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            color = Ink,
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "Todos pueden pausar, saltar y añadir canciones.",
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center,
+            color = Muted,
+        )
+        Spacer(Modifier.height(22.dp))
+        PrimaryAction(
+            text = "Crear sala",
+            icon = Icons.Rounded.Add,
+            enabled = !connecting,
+            onClick = viewModel::createRoom,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(14.dp))
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(cardShape)
+                .clip(RoundedCornerShape(24.dp))
                 .background(Surface2)
-                .border(1.dp, Ink.copy(alpha = 0.06f), cardShape)
-                .padding(20.dp),
+                .padding(18.dp),
         ) {
-            Text(
-                text = "¿Te han invitado?",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = Ink,
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "Escribe el código que te compartieron.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = Muted,
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "Entrar con código",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Ink,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "Pegar",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Ink,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Surface3)
+                        .clickable { codeIn(clipboard.getText()?.text.orEmpty())?.let(viewModel::onCodeChange) }
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            CodeBoxes(
+                code = state.code,
+                onChange = viewModel::onCodeChange,
+                onDone = { if (state.code.length >= 4) viewModel.joinRoom(state.code) },
             )
             Spacer(Modifier.height(14.dp))
-            GlassTextField(
-                value = state.code,
-                onValueChange = viewModel::onCodeChange,
-                placeholder = "Código de la sala",
-                capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Characters,
-                imeAction = androidx.compose.ui.text.input.ImeAction.Done,
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Rounded.ConfirmationNumber,
-                        contentDescription = null,
-                        tint = Muted,
-                        modifier = Modifier.size(20.dp),
-                    )
-                },
-            )
-            Spacer(Modifier.height(10.dp))
             OutlinedAction(
-                text = if (connecting) "Conectando…" else "Unirme a la sala",
+                text = if (connecting) "Conectando…" else "Unirme",
                 icon = Icons.Rounded.Login,
                 enabled = !connecting && state.code.length >= 4,
                 onClick = { viewModel.joinRoom(state.code) },
@@ -326,15 +289,6 @@ private fun JoinContent(
                     color = MaterialTheme.colorScheme.error,
                 )
             }
-        }
-
-        if (connecting) {
-            Spacer(Modifier.height(20.dp))
-            MusicLoader(
-                size = 24.dp,
-                color = Ink,
-                modifier = Modifier.align(Alignment.CenterHorizontally),
-            )
         }
     }
 }

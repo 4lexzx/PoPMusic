@@ -1,5 +1,7 @@
 package com.popmusic.app.ui.screens.settings
 
+import com.popmusic.app.ui.components.PopSwitch
+import com.popmusic.app.ui.components.GlassButton
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -1246,20 +1248,13 @@ private fun SettingsHeader(
             .padding(start = 16.dp, end = 20.dp, top = 8.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(
+        GlassButton(
+            icon = Icons.Rounded.ArrowBack,
+            contentDescription = "Volver",
             onClick = onBack,
-            modifier = Modifier
-                .size(42.dp)
-                .clip(CircleShape)
-                .background(Surface2),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.ArrowBack,
-                contentDescription = "Volver",
-                tint = Ink,
-                modifier = Modifier.size(20.dp),
-            )
-        }
+            size = 42.dp,
+            iconSize = 21.dp,
+        )
         Spacer(Modifier.width(14.dp))
         Text(
             text = title,
@@ -1411,18 +1406,7 @@ private fun SwitchRow(
             )
         }
         Spacer(Modifier.width(10.dp))
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = OnInk,
-                checkedTrackColor = Ink,
-                checkedBorderColor = Ink,
-                uncheckedThumbColor = Muted,
-                uncheckedTrackColor = Surface3,
-                uncheckedBorderColor = Ink.copy(alpha = 0.10f),
-            ),
-        )
+        PopSwitch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 

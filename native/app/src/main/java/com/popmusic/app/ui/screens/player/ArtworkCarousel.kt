@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.popmusic.app.ui.theme.LocalReduceMotion
 import com.popmusic.app.ui.components.Artwork
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -66,6 +67,27 @@ internal fun ArtworkCarousel(
     }
 
     val page = with(LocalDensity.current) { (size + 26.dp).toPx() }
+    // Al pasar con los botones o al acabar la canción, la carátula nueva entra
+    // deslizándose y empuja a la anterior (si fue un gesto, ya lo hizo él).
+    val before = remember { arrayOfNulls<String>(2) }
+    val still = LocalReduceMotion.current
+    val enter = remember(mediaId) {
+        val start = when {
+            still || pinned != null || before[0] == null -> 0f
+            before[1] == mediaId -> -page
+            else -> page
+        }
+        Animatable(start)
+    }
+    LaunchedEffect(mediaId) {
+        if (before[0] != mediaId) {
+            before[1] = before[0]
+            before[0] = mediaId
+        }
+        enter.animateTo(0f, spring(dampingRatio = 0.9f, stiffness = 380f))
+    }
+    val slide = { offset.value + enter.value }
+
     val canPrevious by rememberUpdatedState(hasPrevious)
     val canNext by rememberUpdatedState(hasNext)
     val previousUrl by rememberUpdatedState(previousArtwork)
@@ -117,14 +139,14 @@ internal fun ArtworkCarousel(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        if (hasPrevious) Neighbour(previousArtwork, -page, page) { offset.value }
-        if (hasNext) Neighbour(nextArtwork, page, page) { offset.value }
+        if (hasPrevious) Neighbour(previousArtwork, -page, page, slide)
+        if (hasNext) Neighbour(nextArtwork, page, page, slide)
         Box(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    val t = (abs(offset.value) / page).coerceIn(0f, 1f)
-                    translationX = offset.value
+                    val t = (abs(slide()) / page).coerceIn(0f, 1f)
+                    translationX = slide()
                     scaleX = 1f - 0.12f * t
                     scaleY = scaleX
                     alpha = 1f - 0.45f * t

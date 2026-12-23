@@ -1,14 +1,15 @@
 package com.popmusic.app.ui.screens.lyrics
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,19 +26,9 @@ import com.popmusic.app.domain.LyricLine
 import com.popmusic.app.ui.theme.Ink
 
 /**
- * Línea de letra al estilo Echo (sin animación pesada, "al pie de la
- * canción"): la línea entera se muestra de golpe como un único [Text];
- * solo cambian la opacidad y la escala según la distancia a la activa.
- *
- * - **Alpha por distancia** con tween de 300 ms:
- *   activa 1f · ±1 → 0.65f · ±2 → 0.45f · resto 0.35f.
- * - **Escala** con tween de 400 ms: activa 1f, el resto al 85 %.
- * - Peso ExtraBold en la línea activa y Bold en el resto.
- *
- * (Antes cada palabra era un `Text` con barrido de brillo karaoke; el
- * usuario pidió párrafo a párrafo, sin animación pesada.)
- *
- * Lo usan la pantalla de letras completa y el panel dentro del reproductor.
+ * Línea de letra: la que se canta se anima palabra por palabra con el efecto
+ * elegido; las demás son texto fijo que se atenúa según la distancia.
+ * Tocarla lleva la canción a ese punto.
  */
 @Composable
 fun PopLyricLine(
@@ -49,13 +40,15 @@ fun PopLyricLine(
     typography: TextStyle,
     textColor: Color = Ink,
     translation: String? = null,
+    effect: LyricEffect = LyricEffect.KARAOKE,
+    onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val targetAlpha = when {
         isCurrent -> 1f
-        distance == 1 -> 0.65f
-        distance == 2 -> 0.45f
-        else -> 0.35f
+        distance == 1 -> 0.50f
+        distance == 2 -> 0.36f
+        else -> 0.26f
     }
     val animatedAlpha by animateFloatAsState(
         targetValue = targetAlpha,
@@ -63,15 +56,27 @@ fun PopLyricLine(
         label = "lineAlpha",
     )
     val scale by animateFloatAsState(
-        targetValue = if (isCurrent) 1f else 0.85f,
-        animationSpec = tween(400),
+        targetValue = if (isCurrent) 1f else 0.88f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 180f),
         label = "lineScale",
     )
 
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onClick,
+                    )
+                } else {
+                    Modifier
+                },
+            )
             .graphicsLayer {
+                transformOrigin = TransformOrigin(0f, 0.5f)
                 alpha = animatedAlpha
                 scaleX = scale
                 scaleY = scale
@@ -79,21 +84,27 @@ fun PopLyricLine(
         horizontalAlignment = Alignment.Start,
     ) {
         if (line.isInstrumental || line.text.isBlank()) {
-            Icon(
-                imageVector = Icons.Rounded.MusicNote,
-                contentDescription = "Instrumental",
-                tint = textColor.copy(alpha = if (isCurrent) 1f else 0.65f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 6.dp)
-                    .size(30.dp),
+            PauseDots(
+                start = line.timeMs,
+                end = next?.timeMs ?: (line.timeMs + 8_000L),
+                position = position,
+                color = textColor,
+            )
+        } else if (isCurrent) {
+            SungLine(
+                line = line,
+                next = next,
+                effect = effect,
+                position = position,
+                style = typography.copy(fontWeight = FontWeight.ExtraBold),
+                color = textColor,
             )
         } else {
-            // Línea completa en un solo Text (sin barrido por palabra).
             Text(
                 text = line.text,
                 style = typography,
-                fontWeight = if (isCurrent) FontWeight.ExtraBold else FontWeight.Bold,
+                // Mismo grosor que al cantarse: así no salta de tamaño.
+                fontWeight = FontWeight.ExtraBold,
                 color = textColor,
                 modifier = Modifier.fillMaxWidth(),
             )

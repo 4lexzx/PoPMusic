@@ -23,6 +23,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -110,7 +113,7 @@ fun RecognizeScreen(
                 viewModel.cancel()
                 onFound(state.song)
             }
-            is RecognitionUiState.Error -> notifyListening(false)
+            is RecognitionUiState.Error, is RecognitionUiState.Choose -> notifyListening(false)
             else -> Unit
         }
     }
@@ -128,18 +131,38 @@ fun RecognizeScreen(
         }
     }
 
+    (state as? RecognitionUiState.Choose)?.let { choice ->
+        VersionPicker(
+            found = choice.song,
+            options = choice.options,
+            onPick = { song ->
+                viewModel.cancel()
+                onFound(song)
+            },
+            onRetry = ::begin,
+            modifier = modifier,
+        )
+        return
+    }
+
     val headline = when (state) {
         is RecognitionUiState.Listening -> "Escuchando…"
         is RecognitionUiState.Matched -> state.song.title
         is RecognitionUiState.Found -> state.song.title
         is RecognitionUiState.Error -> state.title
+        is RecognitionUiState.Choose -> ""
         RecognitionUiState.Idle -> "Toca para escuchar"
     }
     val subtitle = when (state) {
-        is RecognitionUiState.Listening -> "Acerca el teléfono a la música"
+        is RecognitionUiState.Listening -> if (viewModel.long) {
+            "Se resiste… sigo probando, también por si es un remix"
+        } else {
+            "Acerca el teléfono a la música"
+        }
         is RecognitionUiState.Matched -> state.song.artist
         is RecognitionUiState.Found -> state.song.artist
         is RecognitionUiState.Error -> state.message
+        is RecognitionUiState.Choose -> ""
         RecognitionUiState.Idle -> if (permissionDenied) {
             "Permite el micrófono para reconocer la canción."
         } else {
@@ -309,6 +332,111 @@ private fun ListeningRings(level: () -> Float) {
                 radius = from + (to - from) * t,
                 alpha = (1f - t) * (0.16f + 0.4f * level()),
                 style = Stroke(width = (1.5f + 2.5f * (1f - t)).dp.toPx()),
+            )
+        }
+    }
+}
+
+/** Se reconoció la canción, pero hay varias versiones: que elija quien escucha. */
+@Composable
+private fun VersionPicker(
+    found: com.popmusic.app.domain.RecognizedSong,
+    options: List<Version>,
+    onPick: (Song) -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    androidx.compose.foundation.lazy.LazyColumn(
+        modifier = modifier.fillMaxSize().statusBarsPadding(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+            start = 16.dp, end = 16.dp, top = 20.dp, bottom = 190.dp,
+        ),
+    ) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Artwork(
+                    url = found.artworkUrl ?: options.first().song.thumbnailUrl,
+                    modifier = Modifier.size(84.dp),
+                    cornerRadius = 18.dp,
+                )
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        found.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                        color = Ink,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        found.artist,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+            if (found.speed > 1.015f || found.speed < 0.985f) {
+                Text(
+                    if (found.speed > 1f) {
+                        "Suena más rápida que la original: parece un remix."
+                    } else {
+                        "Suena más lenta que la original: parece un remix."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(16.dp))
+            }
+            Text(
+                "¿Cuál de estas suena?",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                color = Ink,
+            )
+            Spacer(Modifier.height(8.dp))
+        }
+        items(options.size, key = { options[it].song.id }) { i ->
+            val (song, label) = options[i]
+            Box(contentAlignment = Alignment.CenterEnd) {
+                com.popmusic.app.ui.components.TrackRow(
+                    // "Artista - Título": el artista ya se ve arriba.
+                    title = song.title.substringAfter(" - ").takeIf {
+                        song.title.startsWith(found.artist.substringBefore(","), true)
+                    } ?: song.title,
+                    artist = song.artist,
+                    artworkUrl = song.thumbnailUrl,
+                    songId = song.id,
+                    modifier = Modifier.padding(end = 92.dp),
+                    onClick = { onPick(song) },
+                )
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (label == "Original") OnInk else Ink,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (label == "Original") Ink else Surface2)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
+        }
+        item {
+            Spacer(Modifier.height(16.dp))
+            Text(
+                "Ninguna, escuchar otra vez",
+                style = MaterialTheme.typography.labelLarge,
+                color = Ink,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(50))
+                    .background(Surface2)
+                    .clickable(onClick = onRetry)
+                    .padding(vertical = 14.dp),
             )
         }
     }

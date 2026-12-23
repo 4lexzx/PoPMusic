@@ -1,5 +1,6 @@
-﻿package com.popmusic.app.ui.screens.library
+package com.popmusic.app.ui.screens.library
 
+import com.popmusic.app.ui.components.panel
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
@@ -49,8 +50,10 @@ import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -209,6 +212,15 @@ fun LibraryScreen(
             .sortedBy { it.first.lowercase() }
     }
 
+    // En la fila mandan los que más canciones tienen; la pestaña va por nombre.
+    val topArtists = remember(artists) { artists.sortedByDescending { it.second.size }.take(12) }
+
+    // La primera de cada lista, lista para sonar al cambiar de una a otra.
+    LaunchedEffect(state.playlists.size) {
+        val cache = (context.applicationContext as com.popmusic.app.PoPMusicApplication).audioUrlCache
+        cache.warm((listOf(state.favorites) + state.playlists.map { it.songs }).mapNotNull { it.firstOrNull()?.id })
+    }
+
     Box(modifier = modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
@@ -282,72 +294,52 @@ fun LibraryScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     item(key = "favorites") {
-                        QuickAccessCard(
+                        CollectionCard(
                             label = "Favoritos",
+                            songs = state.favorites,
                             icon = Icons.Rounded.Favorite,
                             onClick = { onOpenPlaylist(LibraryRepository.FAVORITES_ID) },
                         )
                     }
                     item(key = "downloads") {
-                        QuickAccessCard(
+                        CollectionCard(
                             label = "Descargas",
+                            songs = state.downloads,
                             icon = Icons.Rounded.Download,
                             onClick = { onOpenPlaylist(LibraryRepository.DOWNLOADS_ID) },
                         )
                     }
-                    item(key = "songs") {
-                        QuickAccessCard(
-                            label = "Canciones",
-                            icon = Icons.Rounded.MusicNote,
-                            onClick = { filter = LibraryFilter.SONGS },
-                        )
-                    }
-                    item(key = "artists") {
-                        QuickAccessCard(
-                            label = "Artistas",
-                            icon = Icons.Rounded.Person,
-                            onClick = { filter = LibraryFilter.ARTISTS },
-                        )
-                    }
-                    item(key = "playlists") {
-                        QuickAccessCard(
-                            label = "Playlists",
-                            icon = Icons.Rounded.QueueMusic,
-                            onClick = { filter = LibraryFilter.PLAYLISTS },
-                        )
-                    }
-                    item(key = "import") {
-                        QuickAccessCard(
-                            label = "Importar",
-                            icon = Icons.Rounded.Link,
-                            onClick = {
-                                importLink = ""
-                                importPlatform = null
-                                viewModel.resetImportState()
-                                dialog = LibraryDialog.IMPORT
-                            },
-                        )
+
+                    if (artists.isNotEmpty()) {
+                        item(key = "artists-row", span = { GridItemSpan(maxLineSpan) }) {
+                            Column {
+                                ShelfHeader(
+                                    title = "Tus artistas",
+                                    action = "Ver todos",
+                                    onAction = { filter = LibraryFilter.ARTISTS },
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                    items(topArtists, key = { it.first }) { (artist, songs) ->
+                                        LibraryArtist(
+                                            name = artist,
+                                            fallback = songs.firstNotNullOfOrNull { it.thumbnailUrl },
+                                            subtitle = if (songs.size == 1) "1 tema" else "${songs.size} temas",
+                                            onClick = { onPlay(songs, 0) },
+                                            modifier = Modifier.width(84.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     item(key = "playlists-header", span = { GridItemSpan(maxLineSpan) }) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "Playlists",
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = state.playlists.size.toString(),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = Faint,
-                            )
-                        }
+                        ShelfHeader(
+                            title = "Playlists",
+                            action = if (state.playlists.isEmpty()) "Crear" else "Nueva",
+                            onAction = { dialog = LibraryDialog.ADD },
+                        )
                     }
 
                     if (state.playlists.isEmpty()) {
@@ -372,59 +364,30 @@ fun LibraryScreen(
                                 subtitle = songCount(playlist.songs.size),
                                 onClick = { onOpenPlaylist(playlist.id) },
                                 menu = { dismiss ->
-                                    // Tanda 12: solo en playlists que todavía
-                                    // no están vinculadas a ninguna plataforma.
-                                    if (playlist.external.isEmpty() && connectedServices.isNotEmpty()) {
-                                        SolidMenuRow(
-                                            icon = Icons.Rounded.Sync,
-                                            label = "Sincronizar…",
-                                            onClick = {
-                                                syncPlaylistChoice = playlist.syncTarget
-                                                    ?.takeIf { it != "NONE" }
-                                                    ?: if (connectedServices.size >= 2) null
-                                                    else connectedServices.firstOrNull()?.name
-                                                syncPlaylistTarget = playlist
-                                                dismiss()
-                                            },
-                                        )
-                                    }
-                                    SolidMenuRow(
-                                        icon = BrandIcons.YouTube, iconTint = Color.Unspecified,
-                                        label = "Exportar a YouTube",
-                                        onClick = {
-                                            viewModel.exportPlaylist(
-                                                playlist.id,
-                                                MusicService.YOUTUBE,
-                                            )
-                                            dismiss()
+                                    PlaylistMenu(
+                                        playlist = playlist,
+                                        canSync = playlist.external.isEmpty() && connectedServices.isNotEmpty(),
+                                        onPlay = onPlay,
+                                        onSync = {
+                                            syncPlaylistChoice = playlist.syncTarget
+                                                ?.takeIf { it != "NONE" }
+                                                ?: if (connectedServices.size >= 2) null
+                                                else connectedServices.firstOrNull()?.name
+                                            syncPlaylistTarget = playlist
                                         },
-                                    )
-                                    SolidMenuRow(
-                                        icon = BrandIcons.Spotify, iconTint = Color.Unspecified,
-                                        label = "Exportar a Spotify",
-                                        onClick = {
-                                            spotifyExportTarget = playlist
-                                            dismiss()
+                                        onExport = { service ->
+                                            if (service == MusicService.SPOTIFY) {
+                                                spotifyExportTarget = playlist
+                                            } else {
+                                                viewModel.exportPlaylist(playlist.id, service)
+                                            }
                                         },
-                                    )
-                                    SolidMenuRow(
-                                        icon = Icons.Rounded.Edit,
-                                        label = "Cambiar nombre",
-                                        onClick = {
+                                        onRename = {
                                             renameTarget = playlist
                                             renameText = playlist.name
-                                            dismiss()
                                         },
-                                    )
-                                    SolidMenuDivider()
-                                    SolidMenuRow(
-                                        icon = Icons.Rounded.Delete,
-                                        label = "Eliminar playlist",
-                                        tint = Danger,
-                                        onClick = {
-                                            confirmDelete = playlist
-                                            dismiss()
-                                        },
+                                        onDelete = { confirmDelete = playlist },
+                                        dismiss = dismiss,
                                     )
                                 },
                                 modifier = Modifier.animateItem(),
@@ -518,59 +481,30 @@ fun LibraryScreen(
                                 subtitle = songCount(playlist.songs.size),
                                 onClick = { onOpenPlaylist(playlist.id) },
                                 menu = { dismiss ->
-                                    // Tanda 12: solo en playlists que todavía
-                                    // no están vinculadas a ninguna plataforma.
-                                    if (playlist.external.isEmpty() && connectedServices.isNotEmpty()) {
-                                        SolidMenuRow(
-                                            icon = Icons.Rounded.Sync,
-                                            label = "Sincronizar…",
-                                            onClick = {
-                                                syncPlaylistChoice = playlist.syncTarget
-                                                    ?.takeIf { it != "NONE" }
-                                                    ?: if (connectedServices.size >= 2) null
-                                                    else connectedServices.firstOrNull()?.name
-                                                syncPlaylistTarget = playlist
-                                                dismiss()
-                                            },
-                                        )
-                                    }
-                                    SolidMenuRow(
-                                        icon = BrandIcons.YouTube, iconTint = Color.Unspecified,
-                                        label = "Exportar a YouTube",
-                                        onClick = {
-                                            viewModel.exportPlaylist(
-                                                playlist.id,
-                                                MusicService.YOUTUBE,
-                                            )
-                                            dismiss()
+                                    PlaylistMenu(
+                                        playlist = playlist,
+                                        canSync = playlist.external.isEmpty() && connectedServices.isNotEmpty(),
+                                        onPlay = onPlay,
+                                        onSync = {
+                                            syncPlaylistChoice = playlist.syncTarget
+                                                ?.takeIf { it != "NONE" }
+                                                ?: if (connectedServices.size >= 2) null
+                                                else connectedServices.firstOrNull()?.name
+                                            syncPlaylistTarget = playlist
                                         },
-                                    )
-                                    SolidMenuRow(
-                                        icon = BrandIcons.Spotify, iconTint = Color.Unspecified,
-                                        label = "Exportar a Spotify",
-                                        onClick = {
-                                            spotifyExportTarget = playlist
-                                            dismiss()
+                                        onExport = { service ->
+                                            if (service == MusicService.SPOTIFY) {
+                                                spotifyExportTarget = playlist
+                                            } else {
+                                                viewModel.exportPlaylist(playlist.id, service)
+                                            }
                                         },
-                                    )
-                                    SolidMenuRow(
-                                        icon = Icons.Rounded.Edit,
-                                        label = "Cambiar nombre",
-                                        onClick = {
+                                        onRename = {
                                             renameTarget = playlist
                                             renameText = playlist.name
-                                            dismiss()
                                         },
-                                    )
-                                    SolidMenuDivider()
-                                    SolidMenuRow(
-                                        icon = Icons.Rounded.Delete,
-                                        label = "Eliminar playlist",
-                                        tint = Danger,
-                                        onClick = {
-                                            confirmDelete = playlist
-                                            dismiss()
-                                        },
+                                        onDelete = { confirmDelete = playlist },
+                                        dismiss = dismiss,
                                     )
                                 },
                                 modifier = Modifier.animateItem(),
@@ -1027,40 +961,112 @@ fun LibraryScreen(
 
 /** Tarjeta plana de acceso rápido: icono + etiqueta, como en Echo. */
 @Composable
-private fun QuickAccessCard(
+private fun CollectionCard(
     label: String,
+    songs: List<Song>,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
-    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(16.dp)
     Row(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
-            .height(64.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+            .pressScale(interaction, pressedScale = 0.96f)
+            .height(60.dp)
+            .clip(shape)
+            .panel(shape, 0.55f)
             .clickable(
                 interactionSource = interaction,
                 indication = ripple(bounded = true),
                 onClick = onClick,
             )
-            .padding(horizontal = 16.dp),
+            .padding(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.size(24.dp),
-        )
-        Spacer(Modifier.width(12.dp))
+        val covers = remember(songs) { songs.mapNotNull { it.thumbnailUrl }.distinct().take(4) }
+        if (covers.isEmpty()) {
+            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                Icon(icon, null, Modifier.size(22.dp), tint = Faint)
+            }
+        } else {
+            ArtworkCollage(
+                urls = covers,
+                modifier = Modifier.size(48.dp),
+                cornerRadius = 11.dp,
+                iconSize = 20.dp,
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = songCount(songs.size),
+                style = MaterialTheme.typography.bodySmall,
+                color = Faint,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/** Título de una sección con su acción a la derecha. */
+@Composable
+private fun ShelfHeader(title: String, action: String, onAction: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(
-            text = label,
-            style = MaterialTheme.typography.titleMedium,
+            text = title,
+            style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = action,
+            style = MaterialTheme.typography.labelLarge,
+            color = Faint,
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .clickable(onClick = onAction)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+        )
+    }
+}
+
+/** Resumen de la lista con reproducir y aleatorio a mano. */
+@Composable
+private fun SongListHeader(songs: List<Song>, onPlay: (List<Song>, Int) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val minutes = remember(songs) { songs.sumOf { it.durationSeconds } / 60 }
+        Text(
+            text = songCount(songs.size) + if (minutes > 0) " · $minutes min" else "",
+            style = MaterialTheme.typography.bodyMedium,
+            color = Faint,
+            modifier = Modifier.weight(1f),
+        )
+        com.popmusic.app.ui.components.GlassButton(
+            icon = Icons.Rounded.Shuffle,
+            contentDescription = "Aleatorio",
+            onClick = { onPlay(songs.shuffled(), 0) },
+            size = 40.dp,
+        )
+        Spacer(Modifier.width(8.dp))
+        com.popmusic.app.ui.components.GlassButton(
+            icon = Icons.Rounded.PlayArrow,
+            contentDescription = "Reproducir",
+            onClick = { onPlay(songs, 0) },
+            size = 40.dp,
         )
     }
 }
@@ -1088,11 +1094,12 @@ private fun LibraryFilterChips(
                 },
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
+                    .panel(RoundedCornerShape(50), 0.75f)
                     .background(
                         if (active) {
                             MaterialTheme.colorScheme.onSurface
                         } else {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
+                            Color.Transparent
                         },
                     )
                     .clickable { onSelect(item) }
@@ -1131,6 +1138,7 @@ private fun LibrarySongList(
             modifier = modifier,
             contentPadding = PaddingValues(bottom = 170.dp),
         ) {
+            item(key = "header") { SongListHeader(songs, onPlay) }
             itemsIndexed(songs, key = { _, song -> song.id }) { index, song ->
                 TrackRow(
                     title = song.title,

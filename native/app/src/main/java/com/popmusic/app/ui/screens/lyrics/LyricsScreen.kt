@@ -1,5 +1,35 @@
-﻿package com.popmusic.app.ui.screens.lyrics
+package com.popmusic.app.ui.screens.lyrics
 
+import com.popmusic.app.ui.components.swipeDownHandle
+import com.popmusic.app.ui.components.swipeDownSurface
+import com.popmusic.app.ui.components.rememberSwipeDown
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.background
+import com.popmusic.app.ui.screens.player.rememberCoverAccent
+import com.popmusic.app.ui.screens.player.PlayerPaletteWash
+import com.popmusic.app.ui.components.panel
+import com.popmusic.app.ui.components.SongTimeline
+import com.popmusic.app.ui.components.GlassButton
+import com.popmusic.app.ui.components.Artwork
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.animateScrollBy
@@ -8,6 +38,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,12 +52,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Translate
@@ -57,12 +88,9 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.popmusic.app.domain.indexAt
 import com.popmusic.app.domain.LyricLine
-import com.popmusic.app.ui.components.GlassBackdrop
 import com.popmusic.app.ui.components.MusicLoader
-import com.popmusic.app.ui.components.PopIconButton
-import com.popmusic.app.ui.components.SolidMenu
-import com.popmusic.app.ui.components.SolidMenuTextRow
 import com.popmusic.app.ui.glass.backdrop.backdrops.LayerBackdrop
 import com.popmusic.app.ui.glass.backdrop.backdrops.layerBackdrop
 import com.popmusic.app.ui.theme.Faint
@@ -93,6 +121,12 @@ fun LyricsScreen(
     ambientBackdrop: LayerBackdrop? = null,
     lyricsStyle: String = "clasico",
     onLyricsStyleChange: (String) -> Unit = {},
+    lyricsEffect: String = LyricEffect.KARAOKE.key,
+    onLyricsEffectChange: (String) -> Unit = {},
+    onSeek: (Long) -> Unit = {},
+    onTogglePlay: () -> Unit = {},
+    /** El fondo se mueve despacio con los colores de la carátula. */
+    ambientMotion: Boolean = true,
     modifier: Modifier = Modifier,
     viewModel: LyricsViewModel = viewModel(),
 ) {
@@ -111,10 +145,13 @@ fun LyricsScreen(
     val currentIndex by remember(lines, lyricPosition) {
         derivedStateOf {
             val position = lyricPosition.value
-            lines.indexOfLast { it.timeMs <= position }
+            lines.indexAt(position)
         }
     }
-    val listState = rememberLazyListState()
+    // Cada canción empieza arriba, no donde iba la anterior.
+    val accent by rememberCoverAccent(artworkUrl)
+    var picker by remember { mutableStateOf(Picker.NONE) }
+    val listState = remember(songId) { LazyListState() }
 
     // Auto-scroll estilo Echo: mientras el usuario arrastra la lista se
     // suspende el seguimiento y se reanuda 4 s después de soltar.
@@ -125,7 +162,7 @@ fun LyricsScreen(
             isAutoScrollEnabled = true
         }
     }
-    LaunchedEffect(currentIndex, isAutoScrollEnabled) {
+    LaunchedEffect(listState, lines, currentIndex, isAutoScrollEnabled) {
         if (isAutoScrollEnabled && currentIndex >= 0) {
             listState.centerOn(currentIndex, center = true)
         }
@@ -150,22 +187,17 @@ fun LyricsScreen(
         }
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
-        GlassBackdrop(
-            url = artworkUrl,
+    val swipe = rememberSwipeDown(onClose = onBack)
+    Box(modifier = modifier.fillMaxSize().swipeDownSurface(swipe)) {
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .then(
-                    if (ambientBackdrop != null) {
-                        Modifier.layerBackdrop(ambientBackdrop)
-                    } else {
-                        Modifier
-                    },
-                ),
-            imageAlpha = 0.45f,
-            dimTop = 0.35f,
-            dimBottom = 0.97f,
-        )
+                .then(if (ambientBackdrop != null) Modifier.layerBackdrop(ambientBackdrop) else Modifier),
+        ) {
+            PlayerPaletteWash(artworkUrl = artworkUrl, motion = ambientMotion)
+            // Un velo para que la letra destaque sobre cualquier carátula.
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.30f)))
+        }
 
         Column(
             modifier = Modifier
@@ -173,49 +205,63 @@ fun LyricsScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding(),
         ) {
+            // Solo se baja agarrando la cabecera: la letra se mueve libre.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                    .swipeDownHandle(swipe)
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                PopIconButton(
-                    icon = Icons.Rounded.ArrowBack,
-                    contentDescription = "Volver",
-                    onClick = onBack,
+                Artwork(
+                    url = artworkUrl,
+                    modifier = Modifier.size(44.dp),
+                    cornerRadius = 12.dp,
+                    iconSize = 22.dp,
                 )
-                Spacer(Modifier.size(6.dp))
+                Spacer(Modifier.size(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Letras",
-                        style = MaterialTheme.typography.titleLarge,
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" · "),
+                        text = artist,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Faint,
+                        color = Ink.copy(alpha = 0.6f),
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 if (viewModel.canTranslate) {
-                    PopIconButton(
+                    Spacer(Modifier.size(8.dp))
+                    GlassButton(
                         icon = Icons.Rounded.Translate,
                         contentDescription = if (viewModel.translationEnabled) {
                             "Traducción activada"
                         } else {
                             "Activar traducción"
                         },
+                        active = viewModel.translationEnabled,
+                        accent = accent,
                         onClick = viewModel::toggleTranslation,
+                        size = 38.dp,
+                        iconSize = 19.dp,
                     )
-                    Spacer(Modifier.size(6.dp))
                 }
-                LyricsStyleMenu(
-                    current = lyricsStyle,
-                    onSelect = onLyricsStyleChange,
+                Spacer(Modifier.size(8.dp))
+                GlassButton(
+                    icon = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = "Cerrar letra",
+                    onClick = onBack,
+                    size = 38.dp,
+                    iconSize = 24.dp,
                 )
             }
-
-            Spacer(Modifier.height(8.dp))
 
             when {
                 viewModel.isLoading -> {
@@ -276,9 +322,10 @@ fun LyricsScreen(
                         state = listState,
                         modifier = Modifier
                             .weight(1f)
+                            .fadeEdges()
                             .nestedScroll(lyricsScrollConnection),
-                        contentPadding = PaddingValues(horizontal = 26.dp, vertical = 120.dp),
-                        verticalArrangement = Arrangement.spacedBy(22.dp),
+                        contentPadding = PaddingValues(horizontal = 26.dp, vertical = 150.dp),
+                        verticalArrangement = Arrangement.spacedBy(26.dp),
                     ) {
                         itemsIndexed(
                             lines,
@@ -291,6 +338,11 @@ fun LyricsScreen(
                                 distance = abs(index - currentIndex),
                                 position = lyricPosition,
                                 typography = wordTypography,
+                                effect = LyricEffect.of(lyricsEffect),
+                                onClick = {
+                                    isAutoScrollEnabled = true
+                                    onSeek(line.timeMs + offsetMs)
+                                },
                                 translation = if (viewModel.translationEnabled) {
                                     viewModel.translations[index]
                                 } else {
@@ -301,61 +353,206 @@ fun LyricsScreen(
                     }
                 }
             }
+
+            LyricsControls(
+                durationMs = durationMs,
+                positionProvider = positionProvider,
+                isPlaying = isPlaying,
+                accent = accent,
+                picker = picker,
+                onPicker = { picker = it },
+                effect = LyricEffect.of(lyricsEffect),
+                onEffect = { onLyricsEffectChange(it.key) },
+                style = lyricsStyle,
+                onStyle = onLyricsStyleChange,
+                onSeek = onSeek,
+                onTogglePlay = onTogglePlay,
+            )
         }
     }
 }
 
-/** Botón "Aa" con menú compacto de estilos de letra (sólido, sin cristal). */
-@Composable
-private fun LyricsStyleMenu(
-    current: String,
-    onSelect: (String) -> Unit,
-) {
-    var open by remember { mutableStateOf(false) }
+/** Lo que se está eligiendo encima de los controles. */
+private enum class Picker { NONE, EFFECT, STYLE }
 
-    Box {
-        PopIconButton(
-            icon = Icons.Rounded.TextFields,
-            contentDescription = "Estilo de letra",
-            onClick = { open = true },
+/** La letra se desvanece al llegar arriba y abajo. */
+private fun Modifier.fadeEdges(): Modifier = this
+    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        drawRect(
+            Brush.verticalGradient(
+                0f to Color.Transparent,
+                0.13f to Color.Black,
+                0.86f to Color.Black,
+                1f to Color.Transparent,
+            ),
+            blendMode = BlendMode.DstIn,
         )
-        SolidMenu(
-            expanded = open,
-            onDismiss = { open = false },
-            width = 224.dp,
-        ) { dismiss ->
-            Text(
-                text = "Estilo de letra",
-                style = MaterialTheme.typography.labelMedium,
-                color = Faint,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-            )
-            lyricsStyles.forEach { (key, label) ->
-                SolidMenuTextRow(
-                    label = label,
-                    selected = key == current,
-                    style = when (key) {
-                        "grande" -> MaterialTheme.typography.titleLarge
+    }
 
-                        "serif" -> MaterialTheme.typography.titleMedium.copy(
-                            fontFamily = FontFamily.Serif,
-                        )
-
-                        "mono" -> MaterialTheme.typography.titleMedium.copy(
-                            fontFamily = FontFamily.Monospace,
-                        )
-
-                        else -> MaterialTheme.typography.titleMedium
-                    },
-                    onClick = {
-                        dismiss()
-                        onSelect(key)
-                    },
-                )
+/** Bloque inferior: línea de tiempo, controles y los dos selectores de letra. */
+@Composable
+private fun LyricsControls(
+    durationMs: Long,
+    positionProvider: () -> Long,
+    isPlaying: Boolean,
+    accent: Color,
+    picker: Picker,
+    onPicker: (Picker) -> Unit,
+    effect: LyricEffect,
+    onEffect: (LyricEffect) -> Unit,
+    style: String,
+    onStyle: (String) -> Unit,
+    onSeek: (Long) -> Unit,
+    onTogglePlay: () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        AnimatedVisibility(
+            visible = picker != Picker.NONE,
+            enter = expandVertically(spring(dampingRatio = 0.8f, stiffness = 400f)) + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
+            // Mientras se cierra conserva lo que mostraba.
+            var shown by remember { mutableStateOf(picker) }
+            LaunchedEffect(picker) { if (picker != Picker.NONE) shown = picker }
+            // Se abre mostrando la opción elegida.
+            val strip = remember(shown) {
+                val chosen = if (shown == Picker.EFFECT) effect.ordinal else lyricsStyles.indexOfFirst { it.first == style }
+                LazyListState((chosen - 1).coerceAtLeast(0))
+            }
+            LazyRow(
+                state = strip,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (shown == Picker.EFFECT) {
+                    items(LyricEffect.entries, key = { it.key }) { item ->
+                        PickerChip(item == effect, accent, { onEffect(item) }) { color ->
+                            // La elegida va fija: sobre el color no se leería el efecto.
+                            if (item == effect) {
+                                Text(
+                                    item.label,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = color,
+                                )
+                            } else {
+                                EffectSample(item, color)
+                            }
+                        }
+                    }
+                } else {
+                    items(lyricsStyles, key = { it.first }) { (key, label) ->
+                        PickerChip(key == style, accent, { onStyle(key) }) { color ->
+                            Text(
+                                label,
+                                style = lyricsTypography(key).copy(fontSize = 15.sp, lineHeight = 20.sp),
+                                color = color,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
             }
         }
+        // Una sola fila baja: el espacio es para la letra.
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            GlassButton(
+                icon = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                contentDescription = if (isPlaying) "Pausar" else "Reproducir",
+                onClick = onTogglePlay,
+                active = true,
+                accent = lerp(Color.White, accent, 0.45f),
+                size = 38.dp,
+                iconSize = 22.dp,
+            )
+            SongTimeline(
+                durationMs,
+                positionProvider,
+                isPlaying,
+                accent,
+                onSeek,
+                Modifier.weight(1f).padding(horizontal = 6.dp),
+                compact = true,
+            )
+            GlassButton(
+                icon = Icons.Rounded.AutoAwesome,
+                contentDescription = "Efecto de letra",
+                active = picker == Picker.EFFECT,
+                accent = accent,
+                onClick = { onPicker(if (picker == Picker.EFFECT) Picker.NONE else Picker.EFFECT) },
+                size = 38.dp,
+                iconSize = 19.dp,
+                bare = true,
+            )
+            GlassButton(
+                icon = Icons.Rounded.TextFields,
+                contentDescription = "Estilo de letra",
+                active = picker == Picker.STYLE,
+                accent = accent,
+                onClick = { onPicker(if (picker == Picker.STYLE) Picker.NONE else Picker.STYLE) },
+                size = 38.dp,
+                iconSize = 19.dp,
+                bare = true,
+            )
+        }
+        Spacer(Modifier.height(6.dp))
     }
 }
+
+/** Opción de la tira de efectos o estilos. */
+@Composable
+private fun PickerChip(
+    selected: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+    content: @Composable (Color) -> Unit,
+) {
+    val shape = RoundedCornerShape(18.dp)
+    val fill by animateColorAsState(if (selected) accent else accent.copy(alpha = 0f), label = "chip")
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .height(38.dp)
+            .clip(shape)
+            .panel(shape)
+            .background(fill)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 15.dp),
+    ) { content(if (selected) Color.Black else Ink) }
+}
+
+/** El nombre del efecto, animado con el propio efecto. */
+@Composable
+private fun EffectSample(effect: LyricEffect, color: Color) {
+    val clock = remember { mutableLongStateOf(0L) }
+    LaunchedEffect(Unit) {
+        while (true) withFrameNanos { clock.longValue = it / 1_000_000L % PREVIEW_LOOP_MS }
+    }
+    val sample = remember(effect) { LyricLine(300L, effect.label) }
+    val after = remember { LyricLine(1_900L, "") }
+    val style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+    // El texto invisible da el ancho: la muestra ocupa lo que le den.
+    Box {
+        Text(effect.label, style = style, color = Color.Transparent, maxLines = 1)
+        SungLine(
+            line = sample,
+            next = after,
+            effect = effect,
+            position = clock,
+            style = style,
+            color = color,
+            modifier = Modifier.matchParentSize(),
+        )
+    }
+}
+
+private const val PREVIEW_LOOP_MS = 2_800L
 
 /** Tipografía de las letras según el estilo elegido en Ajustes. */
 @Composable

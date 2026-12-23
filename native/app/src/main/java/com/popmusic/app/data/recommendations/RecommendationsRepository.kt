@@ -215,8 +215,9 @@ class RecommendationsRepository(
             .entries
             .sortedByDescending { it.value }
             .map { it.key }
+            .map { it.removeSuffix(" - Topic").trim() }
             .distinct()
-            .take(8)
+            .take(40)
 
         val onboardingArtistThemes = tasteArtists.map { name ->
             val clean = name.filter { it.isLetterOrDigit() || it == ' ' }.trim()
@@ -230,7 +231,7 @@ class RecommendationsRepository(
         val tasteGenreThemes = tasteGenres.mapNotNull { label ->
             TASTE_GENRES.firstOrNull { it.label == label }?.query
         }.flatMap { genre ->
-            DISCOVER_SUFFIXES.shuffled().chunked(2).take(2).map { pair ->
+            DISCOVER_SUFFIXES.shuffled().chunked(2).take(5).map { pair ->
                 DiscoverTheme(
                     title = "${genre.replaceFirstChar { it.uppercase() }} ${pair.first()}",
                     queries = pair.map { suffix -> "$genre $suffix" },
@@ -256,7 +257,15 @@ class RecommendationsRepository(
             }
         }.filter { theme -> theme.queries.none { it in chosenQueries } }
 
-        return onboardingArtistThemes + tasteGenreThemes + artistThemes + genreThemes
+        // Primero lo suyo, alternado para que no salgan diez artistas seguidos.
+        val own = (onboardingArtistThemes + artistThemes).distinctBy { it.title }
+        val mixed = buildList {
+            for (i in 0 until maxOf(own.size, tasteGenreThemes.size)) {
+                own.getOrNull(i)?.let(::add)
+                tasteGenreThemes.getOrNull(i)?.let(::add)
+            }
+        }
+        return mixed + genreThemes.shuffled()
     }
 
     suspend fun discoverSongs(
@@ -985,6 +994,18 @@ class RecommendationsRepository(
             "nuevas canciones",
             "top",
             "mas escuchadas",
+            "2025",
+            "2022",
+            "2020",
+            "2015",
+            "clasicos",
+            "romanticas",
+            "para bailar",
+            "para cantar",
+            "acusticas",
+            "en vivo",
+            "remix",
+            "de fiesta",
         )
     }
 }

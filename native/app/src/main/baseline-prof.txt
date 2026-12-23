@@ -23,3 +23,32 @@ HSPLcom/popmusic/app/data/library/**;->**(**)**
 HSPLcom/popmusic/app/data/recent/**;->**(**)**
 HSPLcom/popmusic/app/domain/**;->**(**)**
 HSPLcom/popmusic/app/player/**;->**(**)**
+
+# Librerías que dibujan, cargan imágenes y reproducen: así todo lo que se ve
+# y se oye va compilado, no solo el código propio.
+Landroidx/compose/**;
+HSPLandroidx/compose/**;->**(**)**
+Landroidx/navigation/**;
+HSPLandroidx/navigation/**;->**(**)**
+Landroidx/lifecycle/**;
+HSPLandroidx/lifecycle/**;->**(**)**
+Landroidx/activity/**;
+HSPLandroidx/activity/**;->**(**)**
+Landroidx/collection/**;
+HSPLandroidx/collection/**;->**(**)**
+Landroidx/media3/**;
+HSPLandroidx/media3/**;->**(**)**
+Landroidx/palette/**;
+HSPLandroidx/palette/**;->**(**)**
+Lcoil3/**;
+HSPLcoil3/**;->**(**)**
+Lkotlinx/coroutines/**;
+HSPLkotlinx/coroutines/**;->**(**)**
+Lokhttp3/**;
+HSPLokhttp3/**;->**(**)**
+Lokio/**;
+HSPLokio/**;->**(**)**
+Ldev/chrisbanes/haze/**;
+HSPLdev/chrisbanes/haze/**;->**(**)**
+Lcom/kyant/**;
+HSPLcom/kyant/**;->**(**)**

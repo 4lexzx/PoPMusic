@@ -1,5 +1,8 @@
 package com.popmusic.app.ui.screens.home
 
+import com.popmusic.app.ui.screens.player.rememberCoverAccent
+import com.popmusic.app.ui.components.GlassButton
+import com.popmusic.app.ui.components.panel
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -30,17 +33,11 @@ import androidx.compose.material3.carousel.rememberCarouselState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -77,20 +74,15 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
 import com.popmusic.app.data.filter.ContentFilters
 import com.popmusic.app.data.recommendations.DiscoveryPool
-import com.popmusic.app.data.recommendations.MOODS
-import com.popmusic.app.data.recommendations.Mood
 import com.popmusic.app.data.recent.RecentStore
 import com.popmusic.app.domain.Song
-import com.popmusic.app.ui.components.Artwork
 import com.popmusic.app.ui.components.GroupedSongList
 import com.popmusic.app.ui.components.MusicLoader
 import com.popmusic.app.ui.components.PopLogo
 import com.popmusic.app.ui.components.SectionHeader
-import com.popmusic.app.ui.components.TrackRow
 import com.popmusic.app.ui.components.enterOnVisible
 import com.popmusic.app.ui.theme.Faint
 import com.popmusic.app.ui.theme.pressScale
-import kotlin.random.Random
 
 private enum class HomeTab(val label: String) {
     ALL("Todo"),
@@ -147,16 +139,12 @@ fun HomeScreen(
         discoverEnabled,
         tab,
     ) {
-        if (!discoverEnabled || tab != HomeTab.ALL) return@LaunchedEffect
-        val layout = listState.layoutInfo
-        val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: return@LaunchedEffect
-        if (
-            !state.isLoadingMore &&
-            !state.discoverEnded &&
-            lastVisible >= layout.totalItemsCount - 6
-        ) {
-            viewModel.loadMore()
-        }
+        if (!discoverEnabled || tab == HomeTab.PODCAST || state.isLoadingMore) return@LaunchedEffect
+        // Se adelanta varias secciones: al llegar abajo ya están puestas.
+        androidx.compose.runtime.snapshotFlow {
+            val layout = listState.layoutInfo
+            (layout.visibleItemsInfo.lastOrNull()?.index ?: 0) >= layout.totalItemsCount - AHEAD
+        }.collect { near -> if (near) viewModel.loadMore() }
     }
 
     val hideVideos = playbackPrefs.hideVideos
@@ -180,10 +168,6 @@ fun HomeScreen(
             .filter { it.songs.isNotEmpty() }
     }
 
-    val randomPool = remember(tasteSongs, libraryState.favorites) {
-        (tasteSongs + libraryState.favorites).distinctBy { it.id }
-    }
-
     // Tarjetas grandes ("Todo"): lo que de verdad escucha el usuario
     // (historial + favoritos + gusto editorial), rotado por hora para que
     // no sean siempre las mismas.
@@ -202,6 +186,10 @@ fun HomeScreen(
         )
     }
 
+    // El fondo es siempre el elegido en Ajustes; la carátula solo tiñe su tarjeta.
+    val carouselState = rememberCarouselState { heroSongs.size }
+    val tint = rememberCoverAccent(heroSongs.getOrNull(carouselState.currentItem)?.thumbnailUrl)
+
     val chartSongs = remember(viewModel.chart, hideVideos, hideShorts) {
         ContentFilters.apply(viewModel.chart, hideVideos, hideShorts)
     }
@@ -218,7 +206,8 @@ fun HomeScreen(
             refreshing = true
             viewModel.load()
         },
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize(),
     ) {
     Column(modifier = Modifier.fillMaxSize()) {
         // Header ESTÁTICO: título + chips fuera de la lista, no se va con el scroll.
@@ -274,19 +263,7 @@ fun HomeScreen(
     ) {
 
         if (state.isLoading && state.sections.isEmpty()) {
-            item(key = "loading") {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(240.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    MusicLoader(
-                        size = 28.dp,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-            }
+            item(key = "loading") { HomeSkeleton() }
         }
 
         if (state.error != null && state.sections.isEmpty()) {
@@ -313,7 +290,6 @@ fun HomeScreen(
                     // a una ventana que se abre/cierra al pasar (sin escala ni fade).
                     val configuration = LocalConfiguration.current
                     val heroWidth = configuration.screenWidthDp.dp - 32.dp
-                    val carouselState = rememberCarouselState { heroes.size }
                     // Autoavance cada 5 s mientras nadie esté deslizando, en
                     // ping-pong: al llegar al final regresa hacia atrás página a
                     // página (nunca salta a la primera). El tween va con escala
@@ -376,128 +352,51 @@ fun HomeScreen(
                 }
             }
 
-            item(key = "quick-row") {
-                Spacer(Modifier.height(24.dp))
-                Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                    SectionHeader(title = "Acceso rápido")
-                }
-                Spacer(Modifier.height(10.dp))
-                // Una sola fila horizontal (antes ocupaba 2 filas y mucho espacio).
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    item {
-                        QuickTile(
-                            label = "Favoritos",
-                            icon = Icons.Rounded.Favorite,
-                            modifier = Modifier.width(132.dp),
-                            onClick = onOpenLibrary,
-                        )
-                    }
-                    item {
-                        QuickTile(
-                            label = "Descargas",
-                            icon = Icons.Rounded.Download,
-                            modifier = Modifier.width(132.dp),
-                            onClick = onOpenDownloads,
-                        )
-                    }
-                    item {
-                        QuickTile(
-                            label = "Music Flow",
-                            icon = Icons.Rounded.GraphicEq,
-                            modifier = Modifier.width(132.dp),
-                            onClick = onOpenFlow,
-                        )
-                    }
-                    item {
-                        QuickTile(
-                            label = "Aleatorio",
-                            icon = Icons.Rounded.Shuffle,
-                            modifier = Modifier.width(132.dp),
-                            onClick = {
-                                if (randomPool.isNotEmpty()) {
-                                    onPlayRadio(randomPool[Random.nextInt(randomPool.size)], null)
-                                }
-                            },
-                        )
-                    }
-                    item {
-                        QuickTile(
-                            label = "Playlists",
-                            icon = Icons.Rounded.QueueMusic,
-                            modifier = Modifier.width(132.dp),
-                            onClick = onOpenLibrary,
-                        )
-                    }
-                    item {
-                        QuickTile(
-                            label = "Para ti",
-                            icon = Icons.Rounded.AutoAwesome,
-                            modifier = Modifier.width(132.dp),
-                            onClick = { tab = HomeTab.FOR_YOU },
-                        )
-                    }
-                }
-            }
-
-            item(key = "moods") {
-                Spacer(Modifier.height(26.dp))
-                Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                    SectionHeader(title = "Estados de ánimo")
-                    Spacer(Modifier.height(10.dp))
-                }
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    itemsIndexed(MOODS) { _, mood ->
-                        MoodTile(
-                            mood = mood,
-                            loading = viewModel.moodLoading == mood.label,
-                            onClick = {
-                                viewModel.playMood(mood) { songs ->
-                                    val filtered =
-                                        ContentFilters.apply(songs, hideVideos, hideShorts)
-                                    if (filtered.isNotEmpty()) {
-                                        onPlayRadio(filtered[0], mood.query)
-                                    }
-                                }
-                            },
-                        )
-                    }
-                }
-            }
-
-            item(key = "chart") {
-                Spacer(Modifier.height(26.dp))
-                Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                    SectionHeader(
-                        title = "Tendencias",
-                        action = "Ver todo",
-                        onActionClick = onOpenSearch,
+            if (tasteSongs.isNotEmpty()) {
+                item(key = "for-you") {
+                    PagedSongs(
+                        title = "Para ti",
+                        songs = tasteSongs.take(16),
+                        favoriteIds = favoriteIds,
+                        onPlay = { onPlayRadio(it, null) },
+                        onSeeAll = { tab = HomeTab.FOR_YOU },
                     )
-                    Spacer(Modifier.height(10.dp))
                 }
-                if (chartSongs.isNotEmpty()) {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        itemsIndexed(chartSongs) { index, song ->
-                            ChartTile(
-                                rank = index + 1,
-                                song = song,
-                                onClick = { onPlayRadio(song, null) },
-                            )
-                        }
+            }
+            if (chartSongs.isNotEmpty()) {
+                item(key = "chart") {
+                    RankedSongs(
+                        title = "Tendencias",
+                        songs = chartSongs,
+                        onPlay = { onPlayRadio(it, null) },
+                        onSeeAll = onOpenSearch,
+                    )
+                }
+            }
+            item(key = "flow") {
+                FlowCard(covers = (chartSongs + tasteSongs).take(3), tint = tint, onClick = onOpenFlow)
+            }
+            item(key = "moods") {
+                MoodShelf(loading = viewModel.moodLoading) { mood ->
+                    viewModel.playMood(mood) { songs ->
+                        val filtered = ContentFilters.apply(songs, hideVideos, hideShorts)
+                        if (filtered.isNotEmpty()) onPlayRadio(filtered[0], mood.query)
                     }
+                }
+            }
+            if (libraryState.favorites.isNotEmpty()) {
+                item(key = "favorites") {
+                    CoverSongs(
+                        title = "Tus favoritas",
+                        songs = libraryState.favorites.take(20),
+                        onPlay = { onPlay(libraryState.favorites, libraryState.favorites.indexOf(it), false) },
+                        onSeeAll = { tab = HomeTab.FAVORITES },
+                    )
                 }
             }
         }
 
-        if (tab == HomeTab.ALL || tab == HomeTab.FOR_YOU) {
+        if (tab == HomeTab.FOR_YOU) {
             val songs =
                 if (tab == HomeTab.FOR_YOU) tasteSongs
                 else tasteSongs.take(6)
@@ -542,11 +441,12 @@ fun HomeScreen(
         }
 
         if (tab == HomeTab.ALL) {
-            items(
+            itemsIndexed(
                 feedSections,
-                key = { section -> "sec-${section.title}" },
-            ) { section ->
+                key = { _, section -> "sec-${section.title}" },
+            ) { index, section ->
                 SongShelf(
+                    look = index,
                     title = section.title,
                     songs = section.songs,
                     onPlayRadio = onPlayRadio,
@@ -555,7 +455,7 @@ fun HomeScreen(
             }
         }
 
-        if (tab == HomeTab.ALL || tab == HomeTab.FAVORITES) {
+        if (tab == HomeTab.FAVORITES) {
             val favorites =
                 if (tab == HomeTab.FAVORITES) libraryState.favorites
                 else libraryState.favorites.take(6)
@@ -611,8 +511,9 @@ fun HomeScreen(
             itemsIndexed(
                 discoverSections,
                 key = { index, _ -> "disc-$index" },
-            ) { _, section ->
+            ) { index, section ->
                 SongShelf(
+                    look = index + 1,
                     title = section.title,
                     songs = section.songs,
                     onPlayRadio = onPlayRadio,
@@ -631,7 +532,7 @@ fun HomeScreen(
             }
         }
 
-        if (tab == HomeTab.ALL && discoverEnabled && state.isLoadingMore) {
+        if (tab != HomeTab.PODCAST && discoverEnabled && state.isLoadingMore) {
             item(key = "disc-loader") {
                 Box(
                     modifier = Modifier
@@ -827,17 +728,13 @@ private fun HomeTopIcon(
     description: String,
     onClick: () -> Unit,
 ) {
-    IconButton(
+    GlassButton(
+        icon = icon,
+        contentDescription = description,
         onClick = onClick,
-        modifier = Modifier.size(38.dp),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = description,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(22.dp),
-        )
-    }
+        size = 38.dp,
+        iconSize = 20.dp,
+    )
 }
 
 @Composable
@@ -857,7 +754,7 @@ private fun HomeChips(
                 targetValue = if (active) {
                     MaterialTheme.colorScheme.onSurface
                 } else {
-                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
+                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0f)
                 },
                 animationSpec = tween(220, easing = FastOutSlowInEasing),
                 label = "chipBackground",
@@ -878,6 +775,7 @@ private fun HomeChips(
                 modifier = Modifier
                     .enterOnVisible(delayMillis = index * 40)
                     .clip(RoundedCornerShape(50))
+                    .panel(RoundedCornerShape(50), 0.75f)
                     .background(background)
                     .clickable(
                         interactionSource = interaction,
@@ -892,6 +790,9 @@ private fun HomeChips(
 }
 
 /** Cada cuánto rotan las tarjetas grandes del tab "Todo". */
+/** Secciones que se dejan cargadas por debajo de lo que se ve. */
+private const val AHEAD = 7
+
 private const val HERO_ROTATION_MS = 60 * 60 * 1000L
 
 /**
@@ -1011,55 +912,8 @@ private fun DailyDiscoveryCard(
 }
 
 @Composable
-private fun QuickTile(
-    label: String,
-    icon: ImageVector,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    Column(
-        modifier = modifier
-            .height(92.dp)
-            .enterOnVisible()
-            .clip(RoundedCornerShape(22.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f))
-            .clickable(
-                interactionSource = interaction,
-                indication = ripple(bounded = true),
-                onClick = onClick,
-            )
-            .pressScale(interaction, pressedScale = 0.95f)
-            .padding(horizontal = 6.dp, vertical = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(20.dp),
-            )
-        }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
 private fun SongShelf(
+    look: Int,
     title: String,
     songs: List<Song>,
     onPlayRadio: (Song, String?) -> Unit,
@@ -1073,115 +927,10 @@ private fun SongShelf(
         DiscoveryPool.add(listOf(song), listOf(title))
         onPlayRadio(song, title)
     }
-    Spacer(Modifier.height(24.dp))
-    Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-        SectionHeader(
-            title = title,
-            playAll = true,
-            // Los géneros y las secciones de descubrimiento son radios:
-            // arrancan en la canción elegida y siguen con parecidas sin parar.
-            onPlayAll = { play(songs[0]) },
-        )
-        Spacer(Modifier.height(10.dp))
-        GroupedSongList(
-            songs = songs,
-            favoriteIds = favoriteIds,
-            onPlay = { index -> play(songs[index]) },
-        )
-    }
-}
-
-/** Chip de estado de ánimo estilo Echo: píldora gris compacta de 40 dp. */
-@Composable
-private fun MoodTile(
-    mood: Mood,
-    loading: Boolean,
-    onClick: () -> Unit,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    Box(
-        modifier = Modifier
-            .height(40.dp)
-            .enterOnVisible()
-            .clip(RoundedCornerShape(50))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
-            .clickable(
-                interactionSource = interaction,
-                indication = ripple(bounded = true),
-                onClick = onClick,
-            )
-            .pressScale(interaction, pressedScale = 0.95f)
-            .padding(horizontal = 18.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (loading) {
-            MusicLoader(
-                size = 16.dp,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        } else {
-            Text(
-                text = mood.label,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-/** Tarjeta del chart con el puesto en gran letra sobre la carátula. */
-@Composable
-private fun ChartTile(
-    rank: Int,
-    song: Song,
-    onClick: () -> Unit,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    Column(
-        modifier = Modifier
-            .width(140.dp)
-            .enterOnVisible()
-            .clickable(
-                interactionSource = interaction,
-                indication = ripple(bounded = true),
-                onClick = onClick,
-            )
-            .pressScale(interaction, pressedScale = 0.95f),
-    ) {
-        Box {
-            Artwork(
-                url = song.thumbnailUrl,
-                cornerRadius = 16.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(140.dp),
-            )
-            Text(
-                text = rank.toString(),
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Black,
-                color = Color.White.copy(alpha = 0.92f),
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(10.dp),
-            )
-        }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = song.title,
-            style = MaterialTheme.typography.labelMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = song.artist,
-            style = MaterialTheme.typography.labelSmall,
-            color = Faint,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+    // Se alterna la presentación para que el inicio no sea una lista sin fin.
+    when (look % 3) {
+        0 -> SpotlightSongs(title, songs, favoriteIds, ::play)
+        1 -> CoverSongs(title, songs, ::play)
+        else -> PagedSongs(title, songs, favoriteIds, ::play)
     }
 }

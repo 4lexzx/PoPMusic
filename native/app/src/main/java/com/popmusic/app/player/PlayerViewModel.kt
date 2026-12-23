@@ -39,6 +39,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         connection.onNearQueueEnd = {
+            if (!autoExtend) continueFromCurrent()
             if (autoExtend) {
                 // Igual que el playlist RD de YouTube: la radio se construye
                 // desde la semilla elegida, no desde la última canción que
@@ -63,6 +64,23 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
         }
+    }
+
+    /**
+     * La cola se acaba (o es la restaurada al abrir la app): sigue con
+     * parecidas a la que suena, para que "siguiente" siempre tenga adónde ir.
+     */
+    private fun continueFromCurrent() {
+        if (app.partySession.state.value.code.isNotBlank()) return
+        val queue = connection.currentQueue()
+        val seed = queue.getOrNull(connection.currentIndex()) ?: return
+        if (seed.streamUrl != null) return
+        autoExtend = true
+        radioSeed = seed
+        radioGenreHint = null
+        radioArtistOnly = null
+        queueIds = queue.mapTo(HashSet()) { it.id }
+        recommendations.resetRadio()
     }
 
     fun play(songs: List<Song>, startIndex: Int = 0, autoExtend: Boolean = false) {
@@ -184,8 +202,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun setRepeatMode(mode: Int) = connection.setRepeatMode(mode)
 
     fun setShuffle(enabled: Boolean) = connection.setShuffle(enabled)
-
-    fun prefetchAllQueue() = connection.prefetchAllQueue()
 
     fun setInstantPlay(enabled: Boolean) {
         app.preferences.updatePlayback { it.copy(instantPlay = enabled) }

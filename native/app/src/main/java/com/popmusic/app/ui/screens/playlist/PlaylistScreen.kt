@@ -1,7 +1,8 @@
-﻿package com.popmusic.app.ui.screens.playlist
+package com.popmusic.app.ui.screens.playlist
 
+import com.popmusic.app.ui.components.DownloadButton
+import com.popmusic.app.ui.components.panel
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.border
 import android.widget.Toast
@@ -139,6 +140,7 @@ fun PlaylistScreen(
         ) {
             PopIconButton(
                 icon = Icons.Rounded.ArrowBack,
+                filled = true,
                 contentDescription = "Volver",
                 onClick = onBack,
             )
@@ -205,7 +207,9 @@ fun PlaylistScreen(
                 downloaded = allDownloaded,
                 // Avance de la descarga de la playlist; null si no hay ninguna.
                 downloadProgress = if (activeDownloads > 0 && songs.isNotEmpty()) {
-                    downloadedCount.toFloat() / songs.size
+                    // Cuenta también lo que va de las que están bajando.
+                    val partial = songs.sumOf { (downloadProgress[it.id] ?: 0f).toDouble() }.toFloat()
+                    ((downloadedCount + partial) / songs.size).coerceIn(0f, 1f)
                 } else {
                     null
                 },
@@ -441,7 +445,7 @@ private fun PlaylistActions(
         Row(
             modifier = Modifier
                 .weight(1f)
-                .height(56.dp)
+                .height(50.dp)
                 .clip(RoundedCornerShape(50))
                 .background(if (enabled) Ink else Surface2)
                 .clickable(
@@ -470,13 +474,14 @@ private fun PlaylistActions(
                 maxLines = 1,
             )
         }
-        SideAction(
-            icon = if (downloaded) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
-            label = if (downloaded) "Playlist descargada" else "Descargar playlist",
-            enabled = enabled && !downloaded && downloadProgress == null,
-            highlighted = downloaded,
+        DownloadButton(
+            downloaded = downloaded,
             progress = downloadProgress,
             onClick = onDownload,
+            enabled = enabled,
+            size = 50.dp,
+            iconSize = 23.dp,
+            label = "Descargar playlist",
         )
     }
 }
@@ -487,16 +492,13 @@ private fun SideAction(
     label: String,
     enabled: Boolean,
     onClick: () -> Unit,
-    highlighted: Boolean = false,
-    progress: Float? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
-            .size(56.dp)
+            .size(50.dp)
             .clip(CircleShape)
-            .background(Surface2)
-            .border(1.dp, Ink.copy(alpha = 0.08f), CircleShape)
+            .panel(CircleShape)
             .clickable(
                 interactionSource = interaction,
                 indication = ripple(bounded = true),
@@ -506,19 +508,10 @@ private fun SideAction(
             .pressScale(interaction, pressedScale = 0.92f),
         contentAlignment = Alignment.Center,
     ) {
-        if (progress != null) {
-            CircularProgressIndicator(
-                progress = { progress.coerceIn(0.04f, 1f) },
-                color = Ink,
-                trackColor = Ink.copy(alpha = 0.12f),
-                strokeWidth = 3.dp,
-                modifier = Modifier.size(50.dp),
-            )
-        }
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = if (enabled || highlighted || progress != null) Ink else Faint,
+            tint = if (enabled) Ink else Faint,
             modifier = Modifier.size(24.dp),
         )
     }

@@ -1,5 +1,6 @@
 package com.popmusic.app.ui.screens.home
 
+import com.popmusic.app.ui.components.panel
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -93,7 +94,7 @@ internal fun PodcastTile(
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
             .clip(RoundedCornerShape(18.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f))
+            .panel(RoundedCornerShape(18.dp), 0.55f)
             .clickable(
                 interactionSource = interaction,
                 indication = ripple(bounded = true),
@@ -248,7 +249,7 @@ internal fun PodcastEpisodeRow(
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
             .clip(RoundedCornerShape(18.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f))
+            .panel(RoundedCornerShape(18.dp), 0.55f)
             .clickable(
                 interactionSource = interaction,
                 indication = ripple(bounded = true),
@@ -296,7 +297,7 @@ internal fun PodcastGridTile(
         modifier = modifier
             .width(132.dp)
             .clip(RoundedCornerShape(18.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f))
+            .panel(RoundedCornerShape(18.dp), 0.55f)
             .clickable(
                 interactionSource = interaction,
                 indication = ripple(bounded = true),

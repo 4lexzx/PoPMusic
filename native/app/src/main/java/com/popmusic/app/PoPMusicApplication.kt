@@ -99,7 +99,7 @@ class PoPMusicApplication : Application() {
         mark("libraryRepository") { libraryRepository = LibraryRepository(this) }
         mark("preferences") { preferences = AppPreferences(this) }
         mark("downloadRepository") {
-            downloadRepository = DownloadRepository(this, libraryRepository, preferences)
+            downloadRepository = DownloadRepository(this, libraryRepository, preferences) { audioUrlCache }
         }
         mark("authRepository") { authRepository = AuthRepository(this) }
         mark("lyricsRepository") { lyricsRepository = LyricsRepository(this) }

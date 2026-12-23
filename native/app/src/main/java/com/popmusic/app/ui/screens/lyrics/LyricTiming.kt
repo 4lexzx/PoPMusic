@@ -17,6 +17,9 @@ internal data class LyricWord(
  * para que una pausa instrumental no estire la última palabra).
  */
 internal fun wordsFor(line: LyricLine, next: LyricLine?): List<LyricWord> {
+    if (line.parts.isNotEmpty()) {
+        return line.parts.map { LyricWord(it.text, it.startMs, it.endMs, isExact = true) }
+    }
     val tokens = line.text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
     if (tokens.isEmpty()) return emptyList()
 

@@ -1,5 +1,10 @@
 package com.popmusic.app.data.youtube
 
+import kotlinx.coroutines.CancellationException
+import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
+import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
+import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException
+import java.io.IOException
 import org.json.JSONObject
 import java.util.Locale
 import android.util.Log
@@ -181,35 +186,42 @@ class YouTubeRepository {
     suspend fun resolveAudioUrl(
         videoId: String,
         quality: String = "alta",
-    ): String? = withContext(Dispatchers.IO) {
+    ): String? = runCatching { audioUrl(videoId, quality) }
+        .onFailure { if (it is CancellationException) throw it }
+        .getOrNull()
+
+    /** Dirección de audio directa; lanza el motivo si no se puede obtener. */
+    suspend fun audioUrl(videoId: String, quality: String): String = withContext(Dispatchers.IO) {
         NewPipeInitializer.ensureInitialized()
+        var failure: Exception? = null
         repeat(ATTEMPTS) { attempt ->
-            val url = runCatching {
+            try {
                 val extractor = ServiceList.YouTube.getStreamExtractor(
                     "https://www.youtube.com/watch?v=$videoId",
                 )
                 extractor.fetchPage()
                 val streams = extractor.audioStreams
                     .filter {
-                        !it.url.isNullOrBlank() &&
+                        it.isUrl && it.content.isNotBlank() &&
                             it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP
                     }
                     .sortedBy { it.averageBitrate }
-                if (streams.isEmpty()) {
-                    null
-                } else {
-                    when (quality) {
-                        "baja" -> streams.first().url
-                        "media" -> streams[streams.size / 2].url
-                        else -> streams.last().url
-                    }
+                val stream = when (quality) {
+                    "baja" -> streams.firstOrNull()
+                    "media" -> streams.getOrNull(streams.size / 2)
+                    else -> streams.lastOrNull()
                 }
-            }.getOrNull()
-
-            if (!url.isNullOrBlank()) return@withContext url
+                if (stream != null) return@withContext stream.content
+                failure = IOException("Sin audio para $videoId")
+            } catch (e: Exception) {
+                val final = e is CancellationException || e is ContentNotAvailableException ||
+                    e is SignInConfirmNotBotException || e is ReCaptchaException
+                if (final) throw e
+                failure = e
+            }
             if (attempt < ATTEMPTS - 1) delay(RETRY_DELAY_MS)
         }
-        null
+        throw failure ?: IOException("Sin audio para $videoId")
     }
 
     /** Etiquetas y categoría del vídeo semilla, para fijar el género de la radio. */

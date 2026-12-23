@@ -1,5 +1,15 @@
 package com.popmusic.app.ui.screens.player
 
+import com.popmusic.app.ui.components.swipeDown
+import com.popmusic.app.ui.components.rememberSwipeDown
+import com.popmusic.app.ui.components.DownloadButton
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.ui.graphics.lerp
+import com.popmusic.app.ui.components.panel
+import com.popmusic.app.ui.components.SongTimeline
+import com.popmusic.app.ui.components.DockButton
+import com.popmusic.app.ui.components.GlassButton
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.Orientation
@@ -77,7 +87,6 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -119,11 +128,12 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import androidx.media3.common.Player
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.popmusic.app.domain.indexAt
 import com.popmusic.app.domain.Lyrics
 import com.popmusic.app.player.PlayerUiState
 import com.popmusic.app.ui.components.AnimatedFavoriteHeart
 import com.popmusic.app.ui.components.Artwork
-import com.popmusic.app.ui.components.GlassBackdrop
+import com.popmusic.app.ui.components.WavyDisc
 import com.popmusic.app.ui.components.MusicLoader
 import com.popmusic.app.ui.components.PopIconButton
 import com.popmusic.app.ui.components.PopLogo
@@ -178,11 +188,6 @@ fun NowPlayingScreen(
     ambientMotion: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    var isDragging by remember { mutableStateOf(false) }
-    val dragValue = remember { mutableFloatStateOf(0f) }
-    val currentDurationMs by rememberUpdatedState(state.durationMs)
-    val currentOnSeek by rememberUpdatedState(onSeek)
-    val currentOnBack by rememberUpdatedState(onBack)
 
     // Letras (carga compartida con LyricsScreen vía el mismo ViewModel).
     val lyricsViewModel: LyricsViewModel = viewModel()
@@ -193,6 +198,7 @@ fun NowPlayingScreen(
     }
     val lyrics = lyricsViewModel.lyrics
     val smoothPosition = rememberSmoothPosition(positionProvider)
+    val accent by rememberCoverAccent(state.artworkUrl)
 
     val favoriteScale = remember { Animatable(1f) }
     LaunchedEffect(isFavorite) {
@@ -202,74 +208,16 @@ fun NowPlayingScreen(
         }
     }
 
-    // Item 4: gesto natural del sistema — arrastrar hacia abajo cierra el
-    // reproductor. El detector vive en la raíz y la carátula ya no consume
-    // arrastres verticales (se quitó el gesto de abrir la letra), así que
-    // arrastrar sobre la foto también cierra.
-    val dragY = remember { Animatable(0f) }
-    var dragTarget by remember { mutableFloatStateOf(0f) }
-    var closing by remember { mutableStateOf(false) }
-    var dragScreenHeightPx by remember { mutableFloatStateOf(1f) }
-    val dragScope = rememberCoroutineScope()
-    val closeThresholdPx = with(LocalDensity.current) { 130.dp.toPx() }
-    val flingPx = with(LocalDensity.current) { 520.dp.toPx() }
+    // Bajar cierra; subir abre la letra.
+    val swipe = rememberSwipeDown(onClose = onBack, onSwipeUp = onOpenLyrics)
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .onSizeChanged { dragScreenHeightPx = it.height.toFloat().coerceAtLeast(1f) }
-            .graphicsLayer {
-                // Solo desplazamiento y esquinas: no se reescala el fondo
-                // desenfocado, así sigue al dedo sin saltos.
-                translationY = dragY.value
-                val t = (dragY.value / (dragScreenHeightPx * 0.25f)).coerceIn(0f, 1f)
-                if (t > 0f) {
-                    shape = androidx.compose.foundation.shape.RoundedCornerShape(
-                        topStart = (36f * t).dp,
-                        topEnd = (36f * t).dp,
-                    )
-                    clip = true
-                }
-            }
-            .draggable(
-                orientation = Orientation.Vertical,
-                state = rememberDraggableState { delta ->
-                    if (closing) return@rememberDraggableState
-                    dragTarget = (dragTarget + delta).coerceAtLeast(0f)
-                    dragScope.launch { dragY.snapTo(dragTarget) }
-                },
-                onDragStarted = { if (!closing) dragTarget = dragY.value },
-                // En un ámbito propio: otro toque no puede cancelar el cierre.
-                onDragStopped = { velocity -> if (!closing) dragScope.launch {
-                    if (dragTarget > closeThresholdPx || (velocity > flingPx && dragTarget > 0f)) {
-                        // Sigue con la velocidad del dedo hasta salir.
-                        closing = true
-                        dragY.animateTo(
-                            dragScreenHeightPx,
-                            spring(
-                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                stiffness = 300f,
-                                visibilityThreshold = 24f,
-                            ),
-                            initialVelocity = velocity.coerceAtLeast(0f),
-                        )
-                        currentOnBack()
-                    } else {
-                        dragY.animateTo(
-                            0f,
-                            spring(dampingRatio = 0.82f, stiffness = 420f),
-                            initialVelocity = velocity,
-                        )
-                        dragTarget = 0f
-                    }
-                } },
-            ),
+            .swipeDown(swipe),
     ) {
-        // Fondo estilo Echo (estilo GRADIENT por defecto): gradiente con los
-        // colores extraídos de la carátula (Palette) superpuesto al desenfocado,
-        // que queda como respaldo mientras se extraen los colores o si fallan.
-        // Ambas capas viven en el mismo Box para que el registro de backdrop
-        // (glass) muestre exactamente lo que se ve en pantalla.
+        // Fondo con los colores de la carátula moviéndose despacio. Vive en su
+        // propio Box para que el cristal muestre exactamente lo que se ve.
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -281,13 +229,6 @@ fun NowPlayingScreen(
                     },
                 ),
         ) {
-            GlassBackdrop(
-                url = state.artworkUrl,
-                imageAlpha = 0.62f,
-                dimTop = 0.45f,
-                dimBottom = 0.95f,
-                motion = ambientMotion,
-            )
             PlayerPaletteWash(
                 motion = ambientMotion,
                 artworkUrl = state.artworkUrl,
@@ -319,7 +260,7 @@ fun NowPlayingScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(start = 32.dp, end = 32.dp, top = 8.dp),
+                    .padding(start = 26.dp, end = 26.dp, top = 8.dp),
                 contentAlignment = if (hideArtwork) {
                     Alignment.Center
                 } else {
@@ -386,277 +327,128 @@ fun NowPlayingScreen(
                 }
             }
 
-            Column {
-                Column(modifier = Modifier.padding(horizontal = 32.dp)) {
-                    // Título + artista con la "píldora partida" de Echo a la
-                    // derecha: [Descargar] (esquinas izq. redondas) +
-                    // [Favorito] (esquinas der. redondas), botones blancos
-                    // sólidos de 42 dp con icono negro de 24 dp (ítem 4).
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = state.title.ifBlank { "Sin reproducción" },
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = Ink,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.basicMarquee(
-                                    iterations = Int.MAX_VALUE,
-                                    repeatDelayMillis = 1100,
-                                ),
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = state.artist.ifBlank { "Busca una canción para empezar" },
-                                style = MaterialTheme.typography.titleMedium,
-                                // Artista en gris (el título queda blanco).
-                                color = Muted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            // Descargar: media píldora IZQUIERDA.
-                            Box(
-                                modifier = Modifier
-                                    .size(42.dp)
-                                    .clip(
-                                        RoundedCornerShape(
-                                            topStart = 50.dp,
-                                            bottomStart = 50.dp,
-                                            topEnd = 3.dp,
-                                            bottomEnd = 3.dp,
-                                        ),
-                                    )
-                                    .background(Ink)
-                                    .clickable(
-                                        interactionSource = remember {
-                                            MutableInteractionSource()
-                                        },
-                                        indication = ripple(bounded = true),
-                                        enabled = !isDownloaded && downloadProgress == null,
-                                        onClick = onDownload,
-                                    )
-                                    .pressScale(
-                                        remember { MutableInteractionSource() },
-                                        pressedScale = 0.90f,
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (downloadProgress != null) {
-                                    CircularProgressIndicator(
-                                        progress = { downloadProgress.coerceIn(0f, 1f) },
-                                        modifier = Modifier.size(24.dp),
-                                        strokeWidth = 2.5.dp,
-                                        color = OnInk,
-                                        trackColor = OnInk.copy(alpha = 0.25f),
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = if (isDownloaded) {
-                                            Icons.Rounded.DownloadDone
-                                        } else {
-                                            Icons.Rounded.Download
-                                        },
-                                        contentDescription = when {
-                                            isDownloaded -> "Descargada"
-                                            else -> "Descargar"
-                                        },
-                                        tint = OnInk,
-                                        modifier = Modifier.size(24.dp),
-                                    )
-                                }
-                            }
-                            // Favorito: media píldora DERECHA (con el "pop"
-                            // animado al marcar, como HeartBurst de Echo).
-                            Box(
-                                modifier = Modifier
-                                    .size(42.dp)
-                                    .graphicsLayer {
-                                        scaleX = favoriteScale.value
-                                        scaleY = favoriteScale.value
-                                    }
-                                    .clip(
-                                        RoundedCornerShape(
-                                            topStart = 3.dp,
-                                            bottomStart = 3.dp,
-                                            topEnd = 50.dp,
-                                            bottomEnd = 50.dp,
-                                        ),
-                                    )
-                                    .background(Ink)
-                                    .clickable(
-                                        interactionSource = remember {
-                                            MutableInteractionSource()
-                                        },
-                                        indication = ripple(bounded = true),
-                                        onClick = onToggleFavorite,
-                                    )
-                                    .pressScale(
-                                        remember { MutableInteractionSource() },
-                                        pressedScale = 0.90f,
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                AnimatedFavoriteHeart(
-                                    active = isFavorite,
-                                    iconSize = 24.dp,
-                                    trigger = if (isFavorite) 1 else 0,
-                                    inactiveTint = OnInk,
-                                    popOnActivate = false,
-                                    contentDescription = if (isFavorite) {
-                                        "Quitar de favoritos"
-                                    } else {
-                                        "Añadir a favoritos"
-                                    },
-                                )
-                            }
-                        }
+            Column(modifier = Modifier.padding(horizontal = 26.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = state.title.ifBlank { "Sin reproducción" },
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.basicMarquee(
+                                iterations = 2,
+                                repeatDelayMillis = 1100,
+                            ),
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = state.artist.ifBlank { "Busca una canción para empezar" },
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Ink.copy(alpha = 0.65f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
-
-                    Spacer(Modifier.height(24.dp))
-
-                    PlayerProgress(
-                        durationMs = state.durationMs,
-                        positionProvider = positionProvider,
-                        isDragging = isDragging,
-                        dragValue = dragValue.floatValue,
-                        onDragStart = { fraction ->
-                            isDragging = true
-                            dragValue.floatValue = fraction
-                        },
-                        onDrag = { delta ->
-                            dragValue.floatValue =
-                                (dragValue.floatValue + delta).coerceIn(0f, 1f)
-                        },
-                        onDragEnd = {
-                            if (currentDurationMs > 0L) {
-                                currentOnSeek((dragValue.floatValue * currentDurationMs).toLong())
-                            }
-                            isDragging = false
-                        },
+                    Spacer(Modifier.width(12.dp))
+                    DownloadButton(
+                        downloaded = isDownloaded,
+                        progress = downloadProgress,
+                        accent = accent,
+                        onClick = onDownload,
+                        size = 42.dp,
+                        iconSize = 21.dp,
                     )
+                    Spacer(Modifier.width(10.dp))
+                    GlassButton(
+                        icon = Icons.Rounded.Favorite,
+                        contentDescription = null,
+                        onClick = onToggleFavorite,
+                        size = 42.dp,
+                        modifier = Modifier.graphicsLayer {
+                            scaleX = favoriteScale.value
+                            scaleY = favoriteScale.value
+                        },
+                    ) {
+                        AnimatedFavoriteHeart(
+                            active = isFavorite,
+                            iconSize = 23.dp,
+                            trigger = if (isFavorite) 1 else 0,
+                            inactiveTint = Ink,
+                            popOnActivate = false,
+                            contentDescription = if (isFavorite) {
+                                "Quitar de favoritos"
+                            } else {
+                                "Añadir a favoritos"
+                            },
+                        )
+                    }
                 }
 
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(14.dp))
+                SongTimeline(
+                    durationMs = state.durationMs,
+                    positionProvider = positionProvider,
+                    isPlaying = state.isPlaying,
+                    accent = accent,
+                    onSeek = onSeek,
+                )
+                Spacer(Modifier.height(16.dp))
 
-                // Controles estilo Echo: SOLO anterior / play / siguiente.
-                // Lados con círculo blanco al 20 % e icono de 32 dp; play de
-                // 84 dp con galleta ondulada (icono 36); hueco de 24 dp.
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 32.dp),
-                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    SideNavButton(
+                    ModeButton(Icons.Rounded.Shuffle, "Aleatorio", state.shuffle, accent, onToggleShuffle)
+                    GlassButton(
                         icon = Icons.Rounded.SkipPrevious,
                         contentDescription = "Anterior",
                         onClick = onPrevious,
+                        size = 60.dp,
+                        iconSize = 32.dp,
                     )
-                    Spacer(Modifier.width(24.dp))
                     PlayerWavyPlayButton(
                         isPlaying = state.isPlaying,
                         isBuffering = state.isBuffering,
+                        color = lerp(Color.White, accent, 0.45f),
                         onClick = onTogglePlayPause,
                     )
-                    Spacer(Modifier.width(24.dp))
-                    SideNavButton(
+                    GlassButton(
                         icon = Icons.Rounded.SkipNext,
                         contentDescription = "Siguiente",
                         onClick = onNext,
+                        size = 60.dp,
+                        iconSize = 32.dp,
+                    )
+                    ModeButton(
+                        if (state.repeatMode == Player.REPEAT_MODE_ONE) {
+                            Icons.Rounded.RepeatOne
+                        } else {
+                            Icons.Rounded.Repeat
+                        },
+                        "Repetir",
+                        state.repeatMode != Player.REPEAT_MODE_OFF,
+                        accent,
+                        onCycleRepeat,
                     )
                 }
 
-                Spacer(Modifier.height(30.dp))
+                Spacer(Modifier.height(22.dp))
 
-                // Fila inferior segmentada estilo Echo: cuatro botones
-                // pequeños de 42 dp (Letras, Aleatorio, Repetir y
-                // Temporizador) con el mismo estilo de borde blanco 30 % /
-                // relleno blanco, y Añadir playlist en círculo a la derecha.
-                // "Añadir a la cola" vive en el menú de 3 puntos: añade a la
-                // cola sin interrumpir la canción actual.
+                // Barra compacta con lo demás.
                 Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 30.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .align(Alignment.CenterHorizontally)
+                        .panel(CircleShape, 0.8f)
+                        .padding(3.dp),
                 ) {
-                    PlayerSegmentButton(
-                        icon = Icons.Filled.Subtitles,
-                        contentDescription = "Letras",
-                        isActive = false,
-                        shape = RoundedCornerShape(
-                            topStart = 50.dp,
-                            bottomStart = 50.dp,
-                            topEnd = 3.dp,
-                            bottomEnd = 3.dp,
-                        ),
-                        onClick = onOpenLyrics,
-                    )
-                    PlayerSegmentButton(
-                        icon = Icons.Filled.Shuffle,
-                        contentDescription = "Aleatorio",
-                        isActive = state.shuffle,
-                        shape = RoundedCornerShape(3.dp),
-                        onClick = onToggleShuffle,
-                    )
-                    PlayerSegmentButton(
-                        icon = if (state.repeatMode == Player.REPEAT_MODE_ONE) {
-                            Icons.Filled.RepeatOne
-                        } else {
-                            Icons.Filled.Repeat
-                        },
-                        contentDescription = "Repetir",
-                        isActive = state.repeatMode != Player.REPEAT_MODE_OFF,
-                        shape = RoundedCornerShape(3.dp),
-                        onClick = onCycleRepeat,
-                    )
-                    PlayerSleepSegmentButton(
-                        sleepAtMs = sleepAtMs,
-                        onSelect = onSetSleepMinutes,
-                        shape = RoundedCornerShape(
-                            topStart = 3.dp,
-                            bottomStart = 3.dp,
-                            topEnd = 50.dp,
-                            bottomEnd = 50.dp,
-                        ),
-                    )
-
-                    Spacer(Modifier.weight(1f))
-
-                    // "Menú" de la derecha: círculo blanco sólido con icono
-                    // negro (en Echo es su menú; aquí Añadir playlist).
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .background(Ink)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = ripple(bounded = true),
-                                onClick = onAddToPlaylist,
-                            )
-                            .pressScale(
-                                remember { MutableInteractionSource() },
-                                pressedScale = 0.90f,
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.PlaylistAdd,
-                            contentDescription = "Añadir a playlist",
-                            tint = OnInk,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
+                    DockButton(Icons.Rounded.Lyrics, "Letra", onOpenLyrics)
+                    PlayerSleepButton(sleepAtMs, onSetSleepMinutes, accent)
+                    DockButton(Icons.Rounded.PlaylistAdd, "Añadir a playlist", onAddToPlaylist)
+                    DockButton(Icons.Rounded.Info, "Información", onOpenInfo)
                 }
             }
 
@@ -678,14 +470,15 @@ private fun PlayerChrome(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 2.dp),
+            .padding(horizontal = 20.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PopIconButton(
+        GlassButton(
             icon = Icons.Rounded.KeyboardArrowDown,
             contentDescription = "Cerrar",
             onClick = onBack,
-            iconSize = 30.dp,
+            size = 42.dp,
+            iconSize = 26.dp,
         )
         Column(
             modifier = Modifier.weight(1f),
@@ -716,26 +509,27 @@ private fun PlayerChrome(
 
 /** Temporizador de sueño: mismo botón pequeño que Aleatorio/Repetir; el menú crece hacia arriba. */
 @Composable
-private fun PlayerSleepSegmentButton(
+private fun PlayerSleepButton(
     sleepAtMs: Long,
     onSelect: (Int?) -> Unit,
-    shape: RoundedCornerShape = RoundedCornerShape(3.dp),
+    accent: Color,
+    modifier: Modifier = Modifier,
 ) {
     var open by remember { mutableStateOf(false) }
     val active = sleepAtMs - System.currentTimeMillis() > 0L
-    Box {
-        PlayerSegmentButton(
+    Box(modifier) {
+        DockButton(
             icon = Icons.Rounded.Timer,
-            contentDescription = "Temporizador",
-            isActive = active,
-            shape = shape,
+            label = "Temporizador",
             onClick = { open = true },
+            active = active,
+            accent = accent,
         )
         if (open) {
             val density = LocalDensity.current
             Popup(
                 alignment = Alignment.BottomStart,
-                offset = IntOffset(0, -with(density) { 52.dp.roundToPx() }),
+                offset = IntOffset(0, -with(density) { 50.dp.roundToPx() }),
                 onDismissRequest = { open = false },
                 properties = PopupProperties(focusable = true),
             ) {
@@ -800,21 +594,11 @@ private fun PlayerTopMenu(
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     Box {
-        val interaction = remember { MutableInteractionSource() }
-        Icon(
-            imageVector = Icons.Rounded.MoreVert,
+        GlassButton(
+            icon = Icons.Rounded.MoreVert,
             contentDescription = "Más opciones",
-            tint = Ink,
-            modifier = Modifier
-                .size(46.dp)
-                .clip(CircleShape)
-                .clickable(
-                    interactionSource = interaction,
-                    indication = ripple(bounded = true),
-                    onClick = { menuOpen = true },
-                )
-                .pressScale(interaction, pressedScale = 0.90f)
-                .padding(11.dp),
+            onClick = { menuOpen = true },
+            size = 42.dp,
         )
         if (menuOpen) {
             val localDensity = LocalDensity.current
@@ -944,23 +728,9 @@ private fun PlayerMenuRow(
 private fun PlayerWavyPlayButton(
     isPlaying: Boolean,
     isBuffering: Boolean,
+    color: Color,
     onClick: () -> Unit,
 ) {
-    val wavyIndent by animateFloatAsState(
-        targetValue = if (isPlaying) 0.08f else 0f,
-        animationSpec = tween(durationMillis = 300, easing = LinearEasing),
-        label = "playerWavyIndent",
-    )
-    val infiniteTransition = rememberInfiniteTransition(label = "playerWavy")
-    val rotation by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(8000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "playerWavyRotation",
-    )
     val interaction = remember { MutableInteractionSource() }
 
     Box(
@@ -972,29 +742,21 @@ private fun PlayerWavyPlayButton(
                 indication = null,
                 onClick = onClick,
             )
-            .pressScale(interaction, pressedScale = 0.92f)
-            .graphicsLayer {
-                // El contorno gira (shape con rotationDegrees); el icono NO gira.
-                shape = WavyShape(
-                    lobes = 9,
-                    indent = wavyIndent,
-                    rotationDegrees = if (isPlaying) rotation else 0f,
-                )
-                clip = true
-            }
-            .background(Ink),
+            .pressScale(interaction, pressedScale = 0.92f),
     ) {
+        // El contorno gira; el icono no.
+        WavyDisc(isPlaying, color, Modifier.matchParentSize())
         if (isBuffering && !isPlaying) {
             MusicLoader(
                 size = 34.dp,
-                color = OnInk,
+                color = Color.Black,
             )
         } else {
             Icon(
                 imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                 contentDescription = if (isPlaying) "Pausar" else "Reproducir",
-                tint = OnInk,
-                modifier = Modifier.size(36.dp),
+                tint = Color.Black,
+                modifier = Modifier.size(38.dp),
             )
         }
     }
@@ -1051,11 +813,23 @@ private fun PlayerArtwork(
     onToggleFavorite: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(24.dp)
+    val coverShape = RoundedCornerShape(28.dp)
+    // Se encoge un poco en pausa y vuelve con un rebote al sonar.
+    val zoom by animateFloatAsState(
+        if (isPlaying || isBuffering) 1f else 0.9f,
+        spring(dampingRatio = 0.62f, stiffness = 260f),
+        label = "cover",
+    )
     Box(
         modifier = modifier
             .aspectRatio(1f)
-            .clip(shape)
+            .graphicsLayer {
+                scaleX = zoom
+                scaleY = zoom
+                shadowElevation = 22.dp.toPx()
+                shape = coverShape
+                clip = true
+            }
             .pointerInput(Unit) {
                 detectTapGestures(
                     onTap = { onTogglePlayPause() },
@@ -1066,164 +840,20 @@ private fun PlayerArtwork(
         Artwork(
             url = artworkUrl,
             modifier = Modifier.fillMaxSize(),
-            cornerRadius = 24.dp,
+            cornerRadius = 28.dp,
             iconSize = 84.dp,
         )
-        if (!isPlaying) {
+        if (!isPlaying && isBuffering) {
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .size(72.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                if (isBuffering) {
-                    MusicLoader(
-                        size = 32.dp,
-                        color = Color.White,
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = "Reproducir",
-                        tint = Color.White.copy(alpha = 0.65f),
-                        modifier = Modifier.size(56.dp),
-                    )
-                }
+                MusicLoader(size = 32.dp, color = Color.White)
             }
         }
     }
-}
-
-/** Progreso fino (2 dp) con pulgar de 8 dp y tiempos al pie, como Echo. */
-@Composable
-private fun PlayerProgress(
-    durationMs: Long,
-    positionProvider: () -> Long,
-    isDragging: Boolean,
-    dragValue: Float,
-    onDragStart: (Float) -> Unit,
-    onDrag: (Float) -> Unit,
-    onDragEnd: () -> Unit,
-) {
-    val currentPosition by rememberUpdatedState(positionProvider)
-    var positionMs by remember { mutableLongStateOf(currentPosition()) }
-
-    LaunchedEffect(durationMs, isDragging) {
-        if (isDragging) return@LaunchedEffect
-        while (true) {
-            positionMs = currentPosition().coerceAtLeast(0L)
-            delay(500)
-        }
-    }
-
-    val progress = if (isDragging) {
-        dragValue
-    } else if (durationMs > 0L) {
-        (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
-    val displayPosition = if (isDragging) {
-        (dragValue * durationMs).toLong()
-    } else {
-        positionMs
-    }
-
-    SlimSeekBar(
-        progress = progress,
-        isDragging = isDragging,
-        onDragStart = onDragStart,
-        onDrag = onDrag,
-        onDragEnd = onDragEnd,
-    )
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(
-            text = formatTime(displayPosition),
-            style = MaterialTheme.typography.labelMedium,
-            color = Ink.copy(alpha = 0.7f),
-        )
-        Text(
-            text = formatTime(durationMs),
-            style = MaterialTheme.typography.labelMedium,
-            color = Ink.copy(alpha = 0.7f),
-        )
-    }
-}
-
-/** Slider estilo Echo (SLIM): pista de 10 dp que engrosa a 16 dp al
- * arrastrar, sin pulgar (thumb). */
-@Composable
-private fun SlimSeekBar(
-    progress: Float,
-    isDragging: Boolean,
-    onDragStart: (Float) -> Unit,
-    onDrag: (Float) -> Unit,
-    onDragEnd: () -> Unit,
-) {
-    var width by remember { mutableFloatStateOf(1f) }
-    val trackHeightDp by animateDpAsState(
-        targetValue = if (isDragging) 16.dp else 10.dp,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium,
-        ),
-        label = "seekTrackHeight",
-    )
-
-    Canvas(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(24.dp)
-            .onSizeChanged { width = it.width.toFloat().coerceAtLeast(1f) }
-            .pointerInput(Unit) {
-                detectTapGestures { offset ->
-                    onDragStart((offset.x / width).coerceIn(0f, 1f))
-                    onDragEnd()
-                }
-            }
-            .pointerInput(Unit) {
-                detectHorizontalDragGestures(
-                    onDragStart = { offset ->
-                        onDragStart((offset.x / width).coerceIn(0f, 1f))
-                    },
-                    onDragEnd = { onDragEnd() },
-                    onDragCancel = { onDragEnd() },
-                    onHorizontalDrag = { change, dragAmount ->
-                        change.consume()
-                        onDrag(dragAmount / width)
-                    },
-                )
-            },
-    ) {
-        val centerY = size.height / 2f
-        val trackHeight = trackHeightDp.toPx()
-        val corner = CornerRadius(trackHeight / 2f, trackHeight / 2f)
-        val topLeft = Offset(0f, centerY - trackHeight / 2f)
-
-        drawRoundRect(
-            color = Ink.copy(alpha = 0.25f),
-            topLeft = topLeft,
-            size = Size(size.width, trackHeight),
-            cornerRadius = corner,
-        )
-        drawRoundRect(
-            color = Ink,
-            topLeft = topLeft,
-            size = Size(size.width * progress.coerceIn(0f, 1f), trackHeight),
-            cornerRadius = corner,
-        )
-    }
-}
-
-private fun formatTime(ms: Long): String {
-    if (ms <= 0) return "0:00"
-    val totalSeconds = ms / 1000
-    val minutes = totalSeconds / 60
-    val seconds = totalSeconds % 60
-    return "%d:%02d".format(minutes, seconds)
 }
 
 /** Reloj suave de posición (~100 ms) para la letra sincronizada. */
@@ -1239,84 +869,28 @@ private fun rememberSmoothPosition(positionProvider: () -> Long): State<Long> {
     return position
 }
 
-/**
- * Botón de la fila inferior segmentada estilo Echo (PlayerQueueButton):
- * 42 dp con icono de 24 dp; APAGADO = borde de 1 dp blanco al 30 %, ENCENDIDO
- * = relleno blanco sólido con icono negro. El [shape] lo une a sus vecinos.
- */
+/** Aleatorio y repetir: sin fondo; encendidos toman el color y un punto debajo. */
 @Composable
-private fun PlayerSegmentButton(
+private fun ModeButton(
     icon: ImageVector,
-    contentDescription: String,
-    isActive: Boolean,
-    shape: RoundedCornerShape,
+    label: String,
+    active: Boolean,
+    accent: Color,
     onClick: () -> Unit,
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    val base = Modifier
-        .size(42.dp)
-        .clip(shape)
-        .then(
-            if (isActive) {
-                Modifier.background(Ink)
-            } else {
-                Modifier.border(
-                    width = 1.dp,
-                    color = Ink.copy(alpha = 0.3f),
-                    shape = shape,
-                )
-            },
-        )
-        .clickable(
-            interactionSource = interaction,
-            indication = null,
-            onClick = onClick,
-        )
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = base.pressScale(interaction, pressedScale = 0.90f),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            // 20 dp: los vectores de Echo miden 24 dp pero su glifo ocupa
-            // ~16 dp dentro; el glifo de Material a 24 dp se ve mucho más
-            // grande y "raro". A 20 dp el peso visual es idéntico a Echo.
-            modifier = Modifier.size(20.dp),
-            tint = if (isActive) OnInk else Ink,
-        )
-    }
-}
-
-/**
- * Botón anterior/siguiente estilo Echo: círculo con relleno blanco al 20 %,
- * icono de 32 dp y área de 68 dp (no se achica: tamaño Apple Music/Echo).
- */
-@Composable
-private fun SideNavButton(
-    icon: ImageVector,
-    contentDescription: String,
-    onClick: () -> Unit,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .size(68.dp)
-            .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.2f))
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                onClick = onClick,
-            )
-            .pressScale(interaction, pressedScale = 0.90f),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = Ink,
-            modifier = Modifier.size(32.dp),
+    val tint by animateColorAsState(if (active) accent else Ink.copy(alpha = 0.7f), label = "mode")
+    val dot by animateFloatAsState(if (active) 1f else 0f, spring(dampingRatio = 0.5f), label = "dot")
+    GlassButton(icon = icon, contentDescription = null, onClick = onClick, size = 44.dp, bare = true) {
+        Icon(icon, label, Modifier.size(24.dp), tint = tint)
+        Box(
+            Modifier
+                .padding(top = 34.dp)
+                .size(5.dp)
+                .graphicsLayer {
+                    scaleX = dot
+                    scaleY = dot
+                }
+                .background(accent, CircleShape),
         )
     }
 }
@@ -1363,7 +937,7 @@ private fun PlayerSyncedLine(
             val currentLine = remember(smoothPosition, lines, offsetMs) {
                 derivedStateOf {
                     val position = (smoothPosition.value - offsetMs).coerceAtLeast(0L)
-                    val index = lines.indexOfLast { it.timeMs <= position }
+                    val index = lines.indexAt(position)
                     val line = lines.getOrNull(index)
                     when {
                         // Antes de la primera línea o en marcador instrumental.
@@ -1386,8 +960,8 @@ private fun PlayerSyncedLine(
                 targetState = currentLine,
                 transitionSpec = {
                     ContentTransform(
-                        targetContentEnter = fadeIn() + slideInVertically { it },
-                        initialContentExit = fadeOut() + slideOutVertically { -it },
+                        targetContentEnter = fadeIn() + slideInVertically { it / 3 },
+                        initialContentExit = fadeOut() + slideOutVertically { -it / 3 },
                         sizeTransform = SizeTransform(clip = false),
                     )
                 },
