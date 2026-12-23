@@ -3,25 +3,26 @@
 //! prepara antes, así que pasar de canción es inmediato.
 use crate::{
     net::{self, Res},
+    song::{Control, Song},
     store,
     types::Track,
 };
 use rodio::{
-    Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source,
+    DeviceSinkBuilder, MixerDeviceSink, Player,
     cpal::traits::{DeviceTrait, HostTrait},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
-    io::{self, Read, Seek, SeekFrom},
+    io::{self, Read},
     path::PathBuf,
     process::{Child, Command, Stdio},
     sync::{
         Arc, Condvar, LazyLock, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
     },
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 // ---------------- yt-dlp ----------------
@@ -80,9 +81,13 @@ impl Resolver {
     fn load(&mut self) {
         if !self.loaded {
             self.loaded = true;
-            if let Some(c) = std::fs::read(cache_file()).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
-                self.cache = c;
-            }
+            let read = |p: PathBuf| serde_json::from_slice::<HashMap<String, Hit>>(&std::fs::read(p).ok()?).ok();
+            self.cache = read(cache_file()).unwrap_or_else(|| {
+                // De la versión anterior solo vale saber qué vídeo es cada una.
+                let mut c = read(store::dir().join("audio-v2.json")).unwrap_or_default();
+                c.values_mut().for_each(|h| h.url.clear());
+                c
+            });
         }
     }
     fn url(&self, k: &str) -> Option<&Hit> {
@@ -126,14 +131,15 @@ pub fn now_ms() -> f64 {
 }
 /// Las direcciones traen `expire=`: se usan hasta 20 min antes.
 pub fn expiry_of(url: &str, now: f64) -> f64 {
-    let at = url.split(['?', '&']).find_map(|p| p.strip_prefix("expire=")).and_then(|x| x.parse::<f64>().ok());
+    let raw = url.split_once("/expire/").and_then(|x| x.1.split('/').next());
+    let at = raw.or_else(|| url.split(['?', '&']).find_map(|p| p.strip_prefix("expire="))).and_then(|x| x.parse::<f64>().ok());
     at.map(|s| s * 1000.0).unwrap_or(now + 18_000_000.0) - 1_200_000.0
 }
 fn key(t: &Track) -> String {
     format!("{}|{}", t.artists, t.title).to_lowercase()
 }
 fn cache_file() -> PathBuf {
-    store::dir().join("audio-v2.json")
+    store::dir().join("audio-v3.json")
 }
 
 /// `play`: lo pidió el usuario; las precargas en marcha se detienen para que
@@ -310,7 +316,9 @@ fn extract(t: &Track, known: Option<String>, play: Option<u64>) -> Res<(String, 
     run(&format!("ytsearch1:{q}"), play)
 }
 
-const FORMAT: &str = "bestaudio[ext=m4a][protocol=https]/bestaudio[acodec^=mp4a]";
+/// Audio por segmentos (AAC 128 kbps). Las direcciones directas no sirven:
+/// solo entregan el primer mega.
+const FORMAT: &str = "234/bestaudio[protocol^=m3u8]";
 fn run(target: &str, play: Option<u64>) -> Res<(String, String)> {
     if stale(play) {
         return Err(STOPPED.into());
@@ -497,199 +505,21 @@ pub fn pick_video(list: &[(String, f64)], expected: f64) -> Option<String> {
     Some(best.0.clone())
 }
 
-// ---------------- lectura por partes ----------------
+// ---------------- canción abierta ----------------
 
-const CHUNK: usize = 256 * 1024;
-struct Buf {
-    data: Vec<u8>,
-    have: Vec<bool>,
-    taken: Vec<bool>,
-    want: usize,
-    err: Option<String>,
-}
-struct Shared {
-    b: Mutex<Buf>,
-    cv: Condvar,
-    stop: AtomicBool,
-    len: usize,
-    url: String,
-    /// Ya se está bajando entera (hasta entonces solo tiene el principio).
-    going: AtomicBool,
-}
-/// Archivo remoto que se descarga en segundo plano y se lee como uno local.
-/// Se puede clonar: todos los lectores comparten lo ya descargado.
-#[derive(Clone)]
-pub struct Stream {
-    sh: Arc<Shared>,
-    pos: usize,
-    /// Lector del decodificador de saltos: termina si la canción se descartó.
-    tied: Option<std::sync::Weak<Mutex<Option<Source_>>>>,
-    _stop: Arc<StopOnDrop>,
-}
-/// Al soltar el último lector se corta la descarga.
-struct StopOnDrop(Arc<Shared>);
-impl Drop for StopOnDrop {
-    fn drop(&mut self) {
-        self.0.stop.store(true, Ordering::Relaxed);
-        self.0.cv.notify_all();
-    }
-}
-
-fn range(url: &str, a: usize, b: usize) -> Res<(Vec<u8>, usize)> {
-    let mut r = net::AGENT.get(url).header("Range", format!("bytes={a}-{b}")).call().map_err(|e| e.to_string())?;
-    let total = r.headers().get("content-range").and_then(|h| h.to_str().ok()?.rsplit('/').next()?.parse().ok()).unwrap_or(0);
-    let mut v = Vec::with_capacity(b - a + 1);
-    r.body_mut().as_reader().take((b - a + 1) as u64).read_to_end(&mut v).map_err(|e| e.to_string())?;
-    Ok((v, total))
-}
-
-fn download(sh: &Shared, url: &str, n: usize) {
-    while !sh.stop.load(Ordering::Relaxed) {
-        // El trozo que hace falta ahora va primero; luego el resto en orden.
-        let i = {
-            let mut g = sh.b.lock().unwrap();
-            let w = g.want;
-            let Some(i) = (w..n).chain(0..w).find(|i| !g.taken[*i]) else { return };
-            g.taken[i] = true;
-            i
-        };
-        let (a, b) = (i * CHUNK, ((i + 1) * CHUNK).min(sh.len) - 1);
-        let mut got = None;
-        for k in 0..4 {
-            match range(url, a, b) {
-                Ok((v, _)) if v.len() == b - a + 1 => {
-                    got = Some(v);
-                    break;
-                }
-                _ if sh.stop.load(Ordering::Relaxed) => return,
-                _ => std::thread::sleep(Duration::from_millis(300 * (k + 1))),
-            }
-        }
-        let mut g = sh.b.lock().unwrap();
-        match got {
-            Some(v) => {
-                g.data[a..=b].copy_from_slice(&v);
-                g.have[i] = true;
-            }
-            None => g.err = Some("Se cortó la conexión".into()),
-        }
-        sh.cv.notify_all();
-    }
-}
-
-impl Stream {
-    pub fn open(url: &str) -> Res<Self> {
-        let (first, len) = range(url, 0, CHUNK - 1)?;
-        if len == 0 || first.is_empty() {
-            return Err("El audio no respondió".into());
-        }
-        let n = len.div_ceil(CHUNK);
-        let mut data = vec![0; len];
-        data[..first.len()].copy_from_slice(&first);
-        let mut have = vec![false; n];
-        have[0] = true;
-        let b = Mutex::new(Buf { data, taken: have.clone(), have, want: 0, err: None });
-        let sh = Arc::new(Shared { b, cv: Condvar::new(), stop: AtomicBool::new(false), len, url: url.into(), going: AtomicBool::new(false) });
-        Ok(Self { _stop: Arc::new(StopOnDrop(sh.clone())), sh, pos: 0, tied: None })
-    }
-}
-impl Stream {
-    /// Empieza a bajar el resto del archivo.
-    fn go(&self) {
-        if self.sh.going.swap(true, Ordering::SeqCst) {
-            return;
-        }
-        let n = self.sh.len.div_ceil(CHUNK);
-        for _ in 0..3.min(n - 1) {
-            let sh = self.sh.clone();
-            std::thread::spawn(move || download(&sh, &sh.url, n));
-        }
-    }
-}
-impl Read for Stream {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if self.pos >= self.sh.len || buf.is_empty() {
-            return Ok(0);
-        }
-        if self.tied.as_ref().is_some_and(|w| w.strong_count() == 0) {
-            return Err(io::Error::other("descartada"));
-        }
-        let i = self.pos / CHUNK;
-        let t0 = Instant::now();
-        let mut g = self.sh.b.lock().unwrap();
-        g.want = i;
-        if !g.have[i] {
-            self.go();
-        }
-        while !g.have[i] {
-            if let Some(e) = &g.err {
-                return Err(io::Error::other(e.clone()));
-            }
-            if t0.elapsed() > Duration::from_secs(25) {
-                return Err(io::Error::other("sin respuesta"));
-            }
-            g = self.sh.cv.wait_timeout(g, Duration::from_millis(500)).unwrap().0;
-        }
-        let end = ((i + 1) * CHUNK).min(self.sh.len).min(self.pos + buf.len());
-        let n = end - self.pos;
-        buf[..n].copy_from_slice(&g.data[self.pos..end]);
-        self.pos = end;
-        Ok(n)
-    }
-}
-impl Seek for Stream {
-    fn seek(&mut self, p: SeekFrom) -> io::Result<u64> {
-        let n = match p {
-            SeekFrom::Start(x) => x as i64,
-            SeekFrom::End(x) => self.sh.len as i64 + x,
-            SeekFrom::Current(x) => self.pos as i64 + x,
-        };
-        if n < 0 {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
-        self.pos = n as usize;
-        Ok(n as u64)
-    }
-}
-
-type Source_ = Decoder<io::BufReader<Stream>>;
-/// Canción lista para sonar. Empieza con el primer trozo descargado; el
-/// decodificador que permite saltar (tiene que recorrer el archivo entero) se
-/// prepara por detrás.
+/// Canción lista para sonar: abierta con solo su primer segmento.
 pub struct Ready {
     pub id: String,
     pub dur: f64,
-    source: Source_,
-    stream: Stream,
-    jump: Arc<Mutex<Option<Source_>>>,
-}
-fn decoder(s: Stream, seekable: bool) -> Res<Source_> {
-    let len = s.sh.len as u64;
-    let b = Decoder::builder().with_data(io::BufReader::with_capacity(64 * 1024, s)).with_hint("m4a").with_seekable(seekable);
-    if seekable { b.with_byte_len(len).build() } else { b.build() }.map_err(|e| e.to_string())
+    song: Song,
+    ctl: Control,
 }
 fn open(t: &Track, url: &str) -> Res<Ready> {
-    let s = Stream::open(url)?;
-    trace(format_args!("trozo {}", t.title));
-    let source = decoder(s.clone(), false)?;
+    let again = t.clone();
+    // Si la dirección deja de servir a media canción, se pide otra.
+    let (ctl, song) = Control::open(url, move || resolve(&again, Some(LATEST.load(Ordering::SeqCst)), true))?;
     trace(format_args!("lista {}", t.title));
-    let dur = source.total_duration().map(|d| d.as_secs_f64() * 1000.0).filter(|d| *d > 1000.0).unwrap_or(t.duration_ms);
-    Ok(Ready { id: t.id.clone(), dur, source, stream: s, jump: Default::default() })
-}
-impl Ready {
-    /// Va a sonar: se baja el resto y se prepara el decodificador de saltos.
-    fn launch(&self) {
-        self.stream.go();
-        let slot = Arc::downgrade(&self.jump);
-        let s = Stream { tied: Some(slot.clone()), ..self.stream.clone() };
-        std::thread::spawn(move || {
-            if let Ok(d) = decoder(s, true)
-                && let Some(slot) = slot.upgrade()
-            {
-                *slot.lock().unwrap() = Some(d);
-            }
-        });
-    }
+    Ok(Ready { id: t.id.clone(), dur: ctl.dur_ms(), song, ctl })
 }
 /// `play`: número de la elección del usuario; `None` = por adelantado.
 pub fn prepare(t: &Track, play: Option<u64>) -> Res<Ready> {
@@ -706,11 +536,7 @@ pub fn prepare(t: &Track, play: Option<u64>) -> Res<Ready> {
 pub struct Output {
     sink: MixerDeviceSink,
     player: Player,
-    jump: Arc<Mutex<Option<Source_>>>,
-    /// La fuente actual ya admite saltos.
-    seekable: bool,
-    /// Salto pedido antes de que estuviera listo el decodificador.
-    pending: Option<f64>,
+    ctl: Option<Control>,
     vol: f32,
 }
 pub fn devices() -> Vec<String> {
@@ -732,27 +558,23 @@ impl Output {
         let mut sink = b.and_then(|b| b.open_sink_or_fallback()).map_err(|e| e.to_string())?;
         sink.log_on_drop(false);
         let player = Player::connect_new(sink.mixer());
-        Ok(Self { sink, player, jump: Default::default(), seekable: false, pending: None, vol: 1.0 })
+        Ok(Self { sink, player, ctl: None, vol: 1.0 })
     }
     pub fn start(&mut self, r: Ready, play: bool) {
-        self.stop();
-        r.launch();
-        self.jump = r.jump;
-        self.replace(r.source, play);
-    }
-    fn replace(&mut self, s: Source_, play: bool) {
+        r.ctl.go();
         let p = Player::connect_new(self.sink.mixer());
         p.set_volume(curve(self.vol));
         if !play {
             p.pause();
         }
-        p.append(s);
+        p.append(r.song);
         std::mem::replace(&mut self.player, p).stop();
+        self.ctl = Some(r.ctl);
     }
     pub fn stop(&mut self) {
         self.player.stop();
         self.player = Player::connect_new(self.sink.mixer());
-        (self.seekable, self.pending, self.jump) = (false, None, Default::default());
+        self.ctl = None;
     }
     pub fn play(&self) {
         self.player.play()
@@ -761,34 +583,54 @@ impl Output {
         self.player.pause()
     }
     pub fn pos_ms(&self) -> f64 {
-        self.pending.unwrap_or_else(|| self.player.get_pos().as_secs_f64() * 1000.0)
+        self.ctl.as_ref().map(Control::pos_ms).unwrap_or(0.0)
     }
     pub fn seek(&mut self, ms: f64) {
-        self.pending = Some(ms.max(0.0));
-        self.tick();
-    }
-    /// Aplica el salto pendiente en cuanto se puede. `true` si sigue esperando.
-    pub fn tick(&mut self) -> bool {
-        let Some(ms) = self.pending else { return false };
-        if !self.seekable {
-            let Some(s) = self.jump.lock().unwrap().take() else { return true };
-            let play = !self.player.is_paused();
-            self.replace(s, play);
-            self.seekable = true;
+        if let Some(c) = &self.ctl {
+            c.seek(ms);
         }
-        let _ = self.player.try_seek(Duration::from_secs_f64(ms / 1000.0));
-        self.pending = None;
-        false
     }
     pub fn volume(&mut self, v: f32) {
         self.vol = v;
         self.player.set_volume(curve(v))
     }
     pub fn ended(&self) -> bool {
-        self.pending.is_none() && self.player.empty()
+        self.player.empty()
+    }
+    /// Terminó porque se perdió la conexión, no porque acabara.
+    pub fn failed(&self) -> bool {
+        self.ctl.as_ref().is_some_and(Control::failed)
     }
 }
 /// El oído no es lineal: con esta curva el control de volumen se nota parejo.
 fn curve(v: f32) -> f32 {
     v.clamp(0.0, 1.0).powf(1.6)
+}
+
+/// Canciones enteras de verdad: `VIDEOS="id id" cargo test --release completas -- --ignored --nocapture`
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+    #[test]
+    #[ignore]
+    fn completas() {
+        let v = std::env::var("VIDEOS").unwrap();
+        let hs: Vec<_> = v.split_whitespace().map(String::from).map(|i| {
+            let (url, _) = run(&format!("https://www.youtube.com/watch?v={i}"), None).unwrap_or_else(|e| panic!("{i}: {e}"));
+            std::thread::spawn(move || {
+                let (c, mut s) = Control::open(&url, || Err("sin repuesto".into())).unwrap();
+                c.go();
+                let (t, mut heard, mut loud) = (Instant::now(), 0u64, 0u64);
+                let k = (rodio::Source::sample_rate(&s).get() as f64) * rodio::Source::channels(&s).get() as f64;
+                while let Some(x) = s.next() {
+                    if x != 0.0 { heard += 1; loud += (x.abs() > 0.01) as u64 } else if heard == 0 || c.pos_ms() == 0.0 { std::thread::yield_now() }
+                    assert!(t.elapsed().as_secs() < 50, "{i} atascada en {:.0} ms", c.pos_ms());
+                }
+                println!("{i}: dura {:.1}s, llega a {:.1}s, sonido {:.1}s ({:.1}s audibles), {:.1}s", c.dur_ms() / 1e3, c.pos_ms() / 1e3, heard as f64 / k, loud as f64 / k, t.elapsed().as_secs_f64());
+                assert!(!c.failed() && c.pos_ms() > c.dur_ms() - 300.0, "{i} incompleta");
+            })
+        }).collect();
+        hs.into_iter().for_each(|h| h.join().unwrap());
+    }
 }

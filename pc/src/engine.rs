@@ -140,7 +140,8 @@ struct Engine {
     /// Ya se anotó en Recientes.
     noted: bool,
     extending: Option<String>,
-    retried: bool,
+    /// Punto en que se perdió la conexión: al darle a reproducir sigue ahí.
+    resume: f64,
     last_pos: f64,
 }
 
@@ -177,7 +178,7 @@ pub fn start(q: QueueState, s: &Settings, wake: impl Fn() + Send + 'static) -> (
         unsaved: false,
         noted: true,
         extending: None,
-        retried: false,
+        resume: 0.0,
         last_pos: 0.0,
     };
     // La cabeza de la cola se localiza ya: el primer clic suena al instante.
@@ -331,7 +332,7 @@ impl Engine {
         self.dur = t.duration_ms;
         self.index = i;
         self.playing = true;
-        self.retried = false;
+        self.resume = 0.0;
         self.noted = false;
         // Lo anterior calla ya; la carga ocurre al acabar de atender los clics.
         if let Some(o) = &mut self.out {
@@ -383,7 +384,9 @@ impl Engine {
                         if p { o.play() } else { o.pause() }
                     }
                 } else if p && !self.loading {
+                    let at = self.resume;
                     self.go(self.index);
+                    self.due = Some(at);
                 }
             }
             Cmd::Next => self.advance(false),
@@ -516,7 +519,6 @@ impl Engine {
             }
         }
         if let Some(o) = self.out.as_mut().filter(|_| self.loaded) {
-            o.tick();
             let pos = o.pos_ms();
             // Transición: se atenúa el final.
             let span = self.cfg.crossfade as f64 * 1000.0;
@@ -527,10 +529,10 @@ impl Engine {
             }
             if self.playing && o.ended() {
                 dirty = true;
-                if self.dur > 20_000.0 && pos < self.dur - 8000.0 && !self.retried {
-                    // Se cortó a medias: se retoma una vez donde iba.
-                    self.retried = true;
-                    self.load(self.last_pos.max(pos));
+                if o.failed() {
+                    self.resume = pos;
+                    (self.playing, self.loaded) = (false, false);
+                    self.toast("Se perdió la conexión", "Dale a reproducir para seguir donde iba");
                 } else {
                     self.advance(true);
                 }

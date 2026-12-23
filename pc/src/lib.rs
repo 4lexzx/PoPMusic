@@ -4,6 +4,7 @@ pub mod importer;
 pub mod lyrics;
 pub mod net;
 pub mod recommend;
+pub mod song;
 pub mod store;
 pub mod text;
 pub mod theme;

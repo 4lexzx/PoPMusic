@@ -1,6 +1,6 @@
 [package]
 name = "popmusic"
-version = "0.5.1"
+version = "0.5.2"
 edition = "2024"
 description = "PoP Music para PC, nativo en Rust"
 license = "MIT"
@@ -20,7 +20,8 @@ prueba = []
 [dependencies]
 eframe = { version = "0.38", default-features = false, features = ["glow", "clipboard", "links", "system_fonts"] }
 egui = "0.38"
-rodio = { version = "0.23", default-features = false, features = ["playback", "symphonia-aac", "symphonia-isomp4"] }
+rodio = { version = "0.23", default-features = false, features = ["playback"] }
+symphonia = { version = "0.5.5", default-features = false, features = ["aac"] }
 ureq = { version = "3", features = ["json", "gzip"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
