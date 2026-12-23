@@ -1,13 +1,16 @@
 {
   "published": true,
-  "versionCode": 13,
-  "versionName": "0.1.13",
-  "apkUrl": "https://github.com/4lexzx/PoPMusic/releases/download/v0.1.13/PoPMusic-v0.1.13.apk",
-  "sha256": "12d85ef3f6fef1dd6ce7f94aab20277e4b048575de8d3009d093a36b7428ca12",
-  "sizeBytes": 19174197,
+  "versionCode": 14,
+  "versionName": "0.1.14",
+  "apkUrl": "https://github.com/4lexzx/PoPMusic/releases/download/v0.1.14/PoPMusic-v0.1.14.apk",
+  "sha256": "5d1a2905ec1a8c53c0a296bf83e1342d692a61b45a45a3c35a5c2b76d8e35ef8",
+  "sizeBytes": 12963985,
   "mandatory": false,
   "changelog": [
-    "Reconocer: Identifica canciones en segundos, con pantalla nueva.",
-    "Buscador: Videos relacionados, en vivo y covers debajo de las canciones."
+    "Reproducción: Las canciones cambian más rápido y sin portadas de paso.",
+    "Reconocer: Identifica remixes y te deja elegir la versión.",
+    "Letras: Tiempos corregidos con el vídeo que suena.",
+    "Diseño: Inicio sin fin, Historial, Cuenta, Salas y menús nuevos.",
+    "Descargas: Porcentaje a la vista y check al terminar."
   ]
 }
