@@ -1,7 +1,7 @@
 <div align="center">
   <img src="assets/banner.png" alt="PoP Music" width="100%"/>
 
-  <p><b>Aplicación de música para Android</b></p>
+  <p><b>Aplicación de música para Android y Windows</b></p>
 
   <p>Streaming sin anuncios, letras sincronizadas, descargas offline y salas para escuchar en tiempo real con amigos.</p>
 
@@ -9,8 +9,8 @@
     <a href="https://4lexzx.github.io/PoPMusic/">Sitio web</a> ·
     <a href="https://4lexzx.github.io/PoPMusic/privacidad.html">Política de privacidad</a> ·
     <a href="https://4lexzx.github.io/PoPMusic/terminos.html">Términos de servicio</a> ·
-    <a href="https://github.com/4lexzx/PoPMusic/releases/latest">Descargar APK</a> ·
-    <a href="https://github.com/4lexzx/PoPMusic/releases/latest">Descargar para PC (Windows)</a>
+    <a href="https://popmusic-webdescarga.vercel.app/api/download">Descargar APK</a> ·
+    <a href="https://popmusic-webdescarga.vercel.app/api/download?platform=windows">Descargar para PC (Windows)</a>
   </p>
 
   <p>
@@ -25,21 +25,47 @@
 
 ## Descarga
 
-**[PoP Music v0.1.0](https://github.com/4lexzx/PoPMusic/releases/latest)** — requiere Android 8.0 (API 26) o superior.
+- **[Android (APK)](https://popmusic-webdescarga.vercel.app/api/download)** — requiere Android 8.0 (API 26) o superior.
+- **[Windows (instalador)](https://popmusic-webdescarga.vercel.app/api/download?platform=windows)** — requiere Windows 10 u 11.
 
-Descarga el APK en el dispositivo y ábrelo para instalarlo. La biblioteca, las playlists y la sesión se guardan localmente; nada se pierde al reinstalar.
+Los dos enlaces descargan siempre la última versión publicada. También están en [popmusic-webdescarga.vercel.app](https://popmusic-webdescarga.vercel.app/).
 
-La versión para Windows se descarga como `.exe` desde la misma página de Releases. El APK sigue siendo para Android; ambas versiones están en el mismo sitio.
+Descarga el APK en el dispositivo y ábrelo para instalarlo. La biblioteca, las playlists y la sesión se conservan al actualizar.
 
 ---
 
 ## Versión para PC
 
-Disponible para Windows 10 y 11 como instalador `.exe`. Incluye las mismas funciones: letras sincronizadas, fondo reactivo, reproductor flotante y salas para escuchar con amigos. El código está en `desktop/`.
+Aplicación nativa para Windows 10 y 11, escrita en Rust. Incluye letras palabra por palabra, mini reproductor flotante, recomendaciones según lo que escuchas, importación de playlists y la misma biblioteca que el celular al entrar con Google. El código está en `pc/`.
+
+<div align="center">
+  <table>
+    <tr>
+      <td align="center" style="padding: 12px;">
+        <b>Inicio</b><br><br>
+        <img src="screenshots/pc-01-inicio.png" alt="Inicio en PC" width="400"/>
+      </td>
+      <td align="center" style="padding: 12px;">
+        <b>Búsqueda</b><br><br>
+        <img src="screenshots/pc-02-buscar.png" alt="Búsqueda en PC" width="400"/>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" style="padding: 12px;">
+        <b>Biblioteca</b><br><br>
+        <img src="screenshots/pc-03-biblioteca.png" alt="Biblioteca en PC" width="400"/>
+      </td>
+      <td align="center" style="padding: 12px;">
+        <b>Letras</b><br><br>
+        <img src="screenshots/pc-04-lyrics.png" alt="Letras en PC" width="400"/>
+      </td>
+    </tr>
+  </table>
+</div>
 
 ---
 
-## Capturas
+## Capturas de Android
 
 <div align="center">
   <table>

@@ -1,16 +1,15 @@
 {
   "published": true,
-  "versionCode": 14,
-  "versionName": "0.1.14",
-  "apkUrl": "https://github.com/4lexzx/PoPMusic/releases/download/v0.1.14/PoPMusic-v0.1.14.apk",
-  "sha256": "5d1a2905ec1a8c53c0a296bf83e1342d692a61b45a45a3c35a5c2b76d8e35ef8",
-  "sizeBytes": 12963985,
+  "versionCode": 17,
+  "versionName": "0.1.17",
+  "apkUrl": "https://github.com/4lexzx/PoPMusic/releases/download/v0.1.17/PoPMusic-v0.1.17.apk",
+  "sha256": "fd51c949e2e6f9bbcd69afac105b6444ec8155fcf3129282572ad3c57d67bc17",
+  "sizeBytes": 13270261,
   "mandatory": false,
   "changelog": [
-    "Reproducción: Las canciones cambian más rápido y sin portadas de paso.",
-    "Reconocer: Identifica remixes y te deja elegir la versión.",
-    "Letras: Tiempos corregidos con el vídeo que suena.",
-    "Diseño: Inicio sin fin, Historial, Cuenta, Salas y menús nuevos.",
-    "Descargas: Porcentaje a la vista y check al terminar."
+    "Reproducción: Corregido un fallo de conexión que podía impedir que sonaran canciones.",
+    "Fluidez: Cristal líquido más ligero y animaciones corregidas.",
+    "Letras: Se ajustan solas escuchando la canción.",
+    "Cuenta: Entra con Google y comparte tu biblioteca con la PC."
   ]
 }
