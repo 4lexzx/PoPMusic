@@ -85,6 +85,9 @@ impl App {
                 let pos = pos2(n(1), n(2));
                 let b = |pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
                 self.script.small.extend([Event::PointerMoved(pos), Event::PointerMoved(pos), b(true), b(false)]);
+                if n(3) > 1.0 {
+                    self.script.small.extend([b(true), b(false)]);
+                }
                 ctx.request_repaint_of(super::overlay::id());
             }
             "mover" => q.push(Event::PointerMoved(pos2(n(1), n(2)))),
