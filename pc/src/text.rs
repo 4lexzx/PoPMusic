@@ -47,6 +47,32 @@ pub fn song_key(t: &Track) -> String {
     format!("{}|{}", b.trim_matches(blank), main_artist(&t.artists).to_lowercase())
 }
 
+/// Clave con la que PC y celular reconocen la misma canción, venga del catálogo
+/// ("Good Feeling" · Flo Rida) o de un vídeo ("Flo Rida - Good Feeling (Official Video)").
+/// Las dos apps la calculan aquí: cambiarla duplicaría bibliotecas ya guardadas.
+pub fn cloud_key(title: &str, artist: &str) -> String {
+    let norm = |s: &str| -> String { strip_marks(s).chars().filter(|c| c.is_alphanumeric()).collect() };
+    let t = V_BR.replace_all(title, "");
+    let t = V_PIPE.replace(&t, "");
+    let mut title = V_TAIL.replace(&clean_title(&t), "").into_owned();
+    let c = CH_TOPIC.replace(artist, "");
+    let c = CH_VEVO.replace(&c, "");
+    let mut who = norm(&main_artist(&CH_OFF.replace(&c, "")));
+    let parts: Vec<&str> = DASH_SEP.splitn(&title, 2).collect();
+    if let [a, b] = parts[..] {
+        let (na, nb) = (norm(&main_artist(a)), norm(b));
+        if !na.is_empty() && !nb.is_empty() {
+            if !who.is_empty() && nb == who {
+                title = a.into();
+            } else {
+                who = na;
+                title = b.into();
+            }
+        }
+    }
+    format!("{}|{who}", norm(&title)).chars().take(280).collect()
+}
+
 /// Título de álbum sin "(Deluxe)" y similares.
 pub fn album_key(title: &str) -> String { BRACKETS.replace_all(&title.to_lowercase(), "").into_owned() }
 
@@ -56,7 +82,7 @@ pub fn clean_title(title: &str) -> String {
     REMASTER.replace(&a, "").trim_matches(blank).to_string()
 }
 
-fn strip_marks(s: &str) -> String { s.to_lowercase().nfd().filter(|c| !('\u{300}'..='\u{36f}').contains(c)).collect() }
+pub fn strip_marks(s: &str) -> String { s.to_lowercase().nfd().filter(|c| !('\u{300}'..='\u{36f}').contains(c)).collect() }
 
 /// Solo letras y números, sin acentos.
 pub fn norm_tight(s: &str) -> String { strip_marks(s).chars().filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit()).collect() }

@@ -1,6 +1,6 @@
 [package]
 name = "popmusic"
-version = "0.5.2"
+version = "0.6.0"
 edition = "2024"
 description = "PoP Music para PC, nativo en Rust"
 license = "MIT"
@@ -30,13 +30,15 @@ regex = "1"
 unicode-normalization = "0.1"
 rusty-leveldb = "3"
 crossbeam-channel = "0.5"
+sha2 = "0.10"
+getrandom = "0.3"
 egui-phosphor = { version = "0.15", default-features = false, features = ["bold", "fill"] }
 
 [target.'cfg(windows)'.dependencies]
 souvlaki = { version = "0.9", default-features = false }
 global-hotkey = "0.7"
 raw-window-handle = "0.6"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_System_Threading", "Win32_Security"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_System_Threading", "Win32_Security", "Win32_Security_Cryptography", "Win32_UI_Shell"] }
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"

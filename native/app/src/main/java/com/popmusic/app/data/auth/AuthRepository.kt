@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -208,7 +210,8 @@ class AuthRepository(context: Context) {
         val current = _session.value
         if (current != null && configured) {
             runCatching {
-                call("/logout", "POST", null, current.accessToken)
+                // Solo este equipo: la PC sigue con su sesión.
+                call("/logout?scope=local", "POST", null, current.accessToken)
             }
         }
         clearSession()
@@ -394,10 +397,23 @@ class AuthRepository(context: Context) {
         return null
     }
 
-    private suspend fun refreshIfNeeded() {
-        val current = _session.value ?: return
-        if (current.expiresAt - System.currentTimeMillis() > 60_000L) return
+    private val refreshLock = Mutex()
+
+    private suspend fun refreshIfNeeded() = refreshLock.withLock {
+        val current = _session.value ?: return@withLock
+        if (current.expiresAt - System.currentTimeMillis() > 60_000L) return@withLock
         refresh(current)
+    }
+
+    /** Sesión con el permiso vigente, o null si no se puede usar ahora. */
+    suspend fun freshSession(): AuthSession? {
+        if (!configured) return null
+        refreshIfNeeded()
+        val current = _session.value ?: return null
+        if (current.userId.isBlank()) hydrateUser(current)
+        return _session.value?.takeIf {
+            it.userId.isNotBlank() && it.expiresAt > System.currentTimeMillis()
+        }
     }
 
     private suspend fun refresh(current: AuthSession): Boolean {

@@ -13,6 +13,7 @@ pub mod script;
 pub mod w;
 
 use crate::{
+    account::{self, Account},
     engine::{self, Cmd, Event, Handle},
     importer, net, recommend, store,
     theme,
@@ -76,6 +77,11 @@ pub enum Act {
     ClearLibrary,
     ClearSearches,
     CheckUpdate,
+    SignIn,
+    SignOut,
+    Sync,
+    /// Abre Ajustes en la cuenta.
+    Account,
     Toast(String, String),
 }
 /// `Cmd` lleva datos que no se copian (audio abierto): se envuelve.
@@ -180,6 +186,7 @@ pub struct App {
     pub eng: Handle,
     ev: Receiver<Event>,
     pub lib: Library,
+    pub acc: Account,
     pub history: Vec<Route>,
     pub feed: Feed,
     pub search: Search,
@@ -260,13 +267,16 @@ fn feed_key(lib: &Library, country: &str) -> String {
     let songs = playlist_songs(lib);
     let mut n: Vec<String> = recommend::profile(&lib.favorites, &lib.recent, &songs).into_iter().take(6).map(|s| s.name).collect();
     n.sort();
+    n.push(lib.taste("genres").join("/"));
     format!("{country}|{}", n.join(","))
 }
 fn playlist_songs(lib: &Library) -> Vec<Track> {
-    lib.playlists.iter().flat_map(|p| p.tracks.iter().cloned()).collect()
+    // Los artistas elegidos en tus gustos cuentan como una canción guardada.
+    let taste = lib.taste("artists").into_iter().map(|a| Track { artists: a.into(), ..Default::default() });
+    lib.playlists.iter().flat_map(|p| p.tracks.iter().cloned()).chain(taste).collect()
 }
 fn new_engine(lib: &Library, country: &str) -> recommend::Engine {
-    recommend::Engine::new(&lib.favorites, &lib.recent, country, &playlist_songs(lib))
+    recommend::Engine::new(&lib.favorites, &lib.recent, country, &playlist_songs(lib)).liking(&lib.taste("genres"))
 }
 
 impl App {
@@ -304,6 +314,7 @@ impl App {
             eng,
             ev,
             lib,
+            acc: Account { session: account::Session::load(), ..Default::default() },
             history: vec![Route::Home],
             feed: Feed { key, at: Instant::now(), sections, ready: vec![], engine: Some(engine), job: None, fresh: false, stalled: None },
             search: Search { history: searches, ..Default::default() },
@@ -312,7 +323,7 @@ impl App {
             full: false,
             queue_open: false,
             settings_open: false,
-            settings_tab: 0,
+            settings_tab: 1,
             settings_query: String::new(),
             dialog: None,
             import: None,
@@ -384,6 +395,10 @@ impl App {
         self.cx.lists = l.playlists.iter().map(|p| (p.id.clone(), p.name.clone())).collect();
     }
     fn library_changed(&mut self) {
+        self.acc.dirty = Some(Instant::now());
+        self.library_seen();
+    }
+    fn library_seen(&mut self) {
         self.sync_library();
         self.save_at = Some(Instant::now());
         let key = feed_key(&self.lib, &self.cx.set.country);
@@ -470,7 +485,7 @@ impl App {
                 let id = format!("{now}-{:x}", recommend::Rng::default().below(1 << 24));
                 let n = tracks.len();
                 self.toast(if imported { "Lista importada" } else { "Lista creada" }, &if n > 1 { format!("{name} · {n} canciones") } else { name.clone() });
-                self.lib.playlists.push(Playlist { id: id.clone(), name, tracks, created_at: now, source: imported.then(|| "import".into()) });
+                self.lib.playlists.push(Playlist { id: id.clone(), name, tracks, created_at: now, source: imported.then(|| "import".into()), extra: None });
                 self.library_changed();
                 if open {
                     self.go(Route::Playlist(id));
@@ -549,6 +564,7 @@ impl App {
             }
             Act::ClearLibrary => {
                 self.lib = Library::default();
+                self.acc.cleared = true;
                 self.library_changed();
                 self.toast("Biblioteca borrada", "");
             }
@@ -559,6 +575,30 @@ impl App {
             Act::CheckUpdate => {
                 self.update_note = "Buscando…".into();
                 self.update_job = Some((true, Job::run(&self.cx.ctx, updater::check)));
+            }
+            Act::SignIn => {
+                match self.acc.entering.take() {
+                    // Pulsar otra vez cancela la espera.
+                    Some((stop, _)) => stop.store(true, std::sync::atomic::Ordering::Relaxed),
+                    None => {
+                        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                        let s = stop.clone();
+                        self.acc.error.clear();
+                        self.acc.entering = Some((stop, Job::run(&self.cx.ctx, move || account::sign_in(&s))));
+                    }
+                }
+            }
+            Act::SignOut => {
+                if let Some(s) = self.acc.session.take() {
+                    s.leave();
+                }
+                self.acc = Account::default();
+                self.toast("Sesión cerrada", "Tu música sigue en este equipo");
+            }
+            Act::Sync => (self.acc.done, self.acc.tried, self.acc.full) = (None, None, None),
+            Act::Account => {
+                self.apply(Act::Settings);
+                self.settings_tab = 0;
             }
             Act::Toast(a, b) => self.toast(&a, &b),
         }
@@ -591,7 +631,7 @@ impl App {
                     self.lib.recent.retain(|x| x.id != t.id);
                     self.lib.recent.insert(0, t);
                     self.lib.recent.truncate(100);
-                    self.library_changed();
+                    self.library_seen();
                 }
                 Event::Toast(a, b) => self.toast(&a, &b),
             }
@@ -628,6 +668,7 @@ impl App {
             self.cx.ctx.request_repaint();
         }
         self.feed_tick();
+        self.cloud_tick();
         // Actualizaciones: al abrir y cada 6 h.
         if self.update_job.is_none() && self.update_at.elapsed() > Duration::from_secs(6 * 3600) {
             self.update_at = Instant::now();
@@ -670,6 +711,77 @@ impl App {
     fn fade(&self) -> f32 {
         let t = ((self.cx.now - self.back_at) / 0.55).clamp(0.0, 1.0) as f32;
         t * t * (3.0 - 2.0 * t)
+    }
+
+    /// Cuenta: termina de entrar y mantiene la biblioteca al día con la nube.
+    fn cloud_tick(&mut self) {
+        if let Some(r) = self.acc.entering.as_ref().and_then(|e| e.1.take()) {
+            self.acc.entering = None;
+            match r {
+                Ok(s) => {
+                    self.toast("Entraste con Google", s.short());
+                    self.acc = Account { session: Some(s), ..Default::default() };
+                }
+                Err(e) => self.acc.error = e,
+            }
+            self.cx.ctx.send_viewport_cmd(ViewportCommand::Focus);
+        }
+        if let Some(r) = self.acc.job.as_ref().and_then(|j| j.take()) {
+            self.acc.job = None;
+            match r {
+                Ok(s) if self.acc.session.is_none() => drop(s),
+                // Se tocó la biblioteca mientras tanto: se repite con lo último.
+                Ok(s) if !account::same(&s.from, &self.lib) => {
+                    self.acc.session = Some(s.session);
+                    self.acc.dirty = Some(Instant::now());
+                }
+                Ok(s) => {
+                    self.acc.session = Some(s.session.clone());
+                    let (news, first) = (!s.edits.is_empty() || s.switched, s.first);
+                    s.apply(&mut self.lib);
+                    self.acc.error.clear();
+                    (self.acc.done, self.acc.cleared) = (Some(Instant::now()), false);
+                    if self.acc.full.is_none() {
+                        self.acc.full = self.acc.done;
+                    }
+                    if news {
+                        self.library_seen();
+                    }
+                    if first {
+                        self.toast("Biblioteca sincronizada", "La misma en la PC y el celular");
+                    }
+                }
+                Err(e) if e == account::EXPIRED => {
+                    self.acc = Account { error: "La sesión venció. Vuelve a entrar con Google.".into(), ..Default::default() };
+                    self.toast("Vuelve a entrar en tu cuenta", "La sesión de Google venció");
+                }
+                Err(e) => {
+                    self.acc.error = e;
+                    self.acc.dirty.get_or_insert_with(Instant::now);
+                }
+            }
+        }
+        let Some(s) = &self.acc.session else { return };
+        if self.acc.job.is_some() {
+            return;
+        }
+        let since = |t: Option<Instant>| t.map(|t| t.elapsed().as_secs_f64()).unwrap_or(f64::MAX);
+        // Lo de aquí sube a los 2 s del último cambio; lo de fuera se mira cada minuto.
+        let every = if self.acc.error.is_empty() { 60.0 } else { 30.0 };
+        let ready = since(self.acc.tried) > if self.acc.error.is_empty() { 2.0 } else { 15.0 };
+        let mine = self.acc.dirty.is_some_and(|t| t.elapsed().as_secs_f64() > 2.0);
+        let watching = self.cx.ctx.input(|i| i.viewport().focused.unwrap_or(true)) || self.acc.done.is_none();
+        if ready && (mine || (watching && since(self.acc.tried) > every)) {
+            let full = since(self.acc.full) > 3600.0;
+            if full {
+                self.acc.full = None;
+            }
+            (self.acc.dirty, self.acc.tried) = (None, Some(Instant::now()));
+            let (s, lib, cleared) = (s.clone(), Library { recent: vec![], ..self.lib.clone() }, self.acc.cleared);
+            self.acc.job = Some(Job::run(&self.cx.ctx, move || account::sync(s, lib, full, cleared)));
+        } else {
+            self.cx.ctx.request_repaint_after(Duration::from_secs(if self.acc.dirty.is_some() { 1 } else { 20 }));
+        }
     }
 
     fn feed_tick(&mut self) {
@@ -983,7 +1095,7 @@ impl App {
         }
         y += 32.0;
         // Listas, álbumes y artistas guardados.
-        let set_y = r.bottom() - 54.0;
+        let set_y = r.bottom() - 54.0 - if account::available() { 50.0 } else { 0.0 };
         let list = Rect::from_min_max(pos2(r.left() + 10.0, y), pos2(r.right() - 10.0, set_y - 8.0));
         enum It<'a> {
             P(&'a Playlist),
@@ -1033,7 +1145,47 @@ impl App {
         }
         let mut y = set_y;
         if item(self, ui, &mut y, ic::GEAR_SIX, "Ajustes", self.settings_open, None) {
+            self.settings_tab = self.settings_tab.max(1);
             self.apply(Act::Settings);
+        }
+        if account::available() {
+            self.me(ui, Rect::from_min_size(pos2(r.left() + 10.0, y), vec2(r.width() - 20.0, 44.0)), wide);
+        }
+    }
+    /// Tu cuenta, al pie de la barra lateral.
+    fn me(&mut self, ui: &Ui, q: Rect, wide: f32) {
+        let (p, pal) = (ui.painter().clone(), self.cx.pal);
+        let res = self.cx.hit(ui, q, Id::new("mi-cuenta"));
+        let h = self.cx.anim(res.id.with("h"), res.hovered(), 0.12);
+        p.rect_filled(q, cr(14.0), pal.a(0.05 + 0.06 * h));
+        let c = pos2(q.left() + 27.0, q.center().y);
+        let s = self.acc.session.clone();
+        let (a, b) = match &s {
+            Some(s) => (s.short().to_string(), if self.acc.error.is_empty() { "Sincronizada" } else { "Sin sincronizar" }),
+            None if self.acc.entering.is_some() => ("Esperando a Google…".into(), "Termina en el navegador"),
+            None => ("Entrar con Google".into(), "Tu música en todas partes"),
+        };
+        match &s {
+            Some(s) if !s.avatar.is_empty() => self.cx.art(&p, Rect::from_center_size(c, Vec2::splat(28.0)), &s.avatar, 14.0, 0.0, 1.0),
+            Some(_) => self.cx.icon(&p, c, ic::USER, 18.0, pal.a(0.9), true),
+            None => google(&p, c, 9.0),
+        }
+        if wide > 0.3 {
+            let (x, w) = (q.left() + 50.0, q.width() - 56.0);
+            let p = p.with_clip_rect(q);
+            self.cx.text(&p, pos2(x, c.y - 0.5), Align2::LEFT_BOTTOM, &a, F::Semi, 13.0, pal.a(0.95 * wide), w);
+            self.cx.text(&p, pos2(x, c.y + 0.5), Align2::LEFT_TOP, b, F::Reg, 11.4, pal.a(0.55 * wide), w);
+        }
+        let clicked = res.clicked();
+        if wide < 0.3 {
+            res.on_hover_text(a);
+        }
+        if clicked {
+            let go = s.is_none() && self.acc.entering.is_none();
+            self.apply(Act::Account);
+            if go {
+                self.apply(Act::SignIn);
+            }
         }
     }
     /// Tu logo, teñido con el color de énfasis.
@@ -1304,4 +1456,20 @@ impl eframe::App for App {
         // Todo guardado: Windows libera el resto más rápido que desmontarlo pieza a pieza.
         std::process::exit(0);
     }
+}
+
+/// La "G" de Google con sus cuatro colores.
+pub fn google(p: &egui::Painter, c: egui::Pos2, r: f32) {
+    let w = r * 0.42;
+    let m = r - w / 2.0;
+    let arc = |a: f32, b: f32, col: Color32| {
+        let pts = (0..=14).map(|i| (a + (b - a) * i as f32 / 14.0).to_radians()).map(|t| c + vec2(t.cos(), t.sin()) * m).collect();
+        p.add(egui::Shape::line(pts, Stroke::new(w, col)));
+    };
+    arc(196.0, 316.0, Color32::from_rgb(234, 67, 53));
+    arc(149.0, 203.0, Color32::from_rgb(251, 188, 5));
+    arc(48.0, 152.0, Color32::from_rgb(52, 168, 83));
+    let blue = Color32::from_rgb(66, 133, 244);
+    arc(4.0, 51.0, blue);
+    p.rect_filled(Rect::from_min_max(pos2(c.x, c.y - w / 2.0), pos2(c.x + r, c.y + w / 2.0)), 0.0, blue);
 }

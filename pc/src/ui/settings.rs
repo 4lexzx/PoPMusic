@@ -8,6 +8,7 @@ const COUNTRIES: &[(&str, &str)] = &[
     ("cl", "Chile"), ("ec", "Ecuador"), ("gb", "Reino Unido"), ("br", "Brasil"), ("fr", "Francia"), ("de", "Alemania"),
 ];
 const TABS: &[(&str, &str, &str)] = &[
+    ("Cuenta", ic::USER, "Tu biblioteca, igual en la PC y en el celular."),
     ("Reproducción", ic::PLAY, "Comportamiento de la cola, acciones de clic y transiciones."),
     ("Audio", ic::HEADPHONES, "Volumen y dispositivo de salida."),
     ("Superposición", ic::PICTURE_IN_PICTURE, "Una píldora flotante con la canción, encima de cualquier ventana."),
@@ -216,7 +217,10 @@ pub fn modal(app: &mut App, ctx: &egui::Context, all: Rect) {
 
 fn section(r: &mut Rows) {
     let s = r.s.clone();
-    match r.tab {
+    if r.tab == 0 {
+        return account(r);
+    }
+    match r.tab - 1 {
         0 => {
             r.switch("Canciones similares al acabar", "Cuando la cola termina, sigue con música parecida.", "radio autoplay infinito", |s| &mut s.auto_radio);
             r.choice("Doble clic en una canción", "Qué pasa en las listas.", "", &[("play", "Reproducir"), ("queue", "Añadir a la cola")], |s| &mut s.double_click);
@@ -313,7 +317,11 @@ fn section(r: &mut Rows) {
             r.button("Búsquedas recientes", "", "Borrar", Act::ClearSearches);
             let d = Dialog::Confirm {
                 title: "¿Borrar toda la biblioteca?".into(),
-                body: "Se borran tus me gusta, listas, álbumes, artistas e historial. No se puede deshacer.".into(),
+                body: if r.app.acc.session.is_some() {
+                    "Se borra aquí, en tu cuenta y en tu celular. No se puede deshacer.".into()
+                } else {
+                    "Se borran tus me gusta, listas, álbumes, artistas e historial. No se puede deshacer.".into()
+                },
                 yes: "Borrar todo".into(),
                 act: Act::ClearLibrary,
             };
@@ -329,4 +337,48 @@ fn section(r: &mut Rows) {
             r.row("Música sin anuncios, letras y carátulas en HD", "Catálogo: Deezer e iTunes · Letras: LrcLib y NetEase · Audio: yt-dlp", "creditos", |_, _, _| {});
         }
     }
+}
+
+fn account(r: &mut Rows) {
+    if !crate::account::available() {
+        r.row("No disponible", "Esta copia se compiló sin los datos de la nube.", "google cuenta", |_, _, _| {});
+        return;
+    }
+    let (me, waiting, err) = (r.app.acc.session.clone(), r.app.acc.entering.is_some(), r.app.acc.error.clone());
+    let Some(me) = me else {
+        let hint = if waiting {
+            "Se abrió tu navegador. Elige tu cuenta y vuelve aquí.".into()
+        } else if err.is_empty() {
+            "Usa la misma cuenta que en la app del celular.".into()
+        } else {
+            err
+        };
+        r.row("Entrar con Google", &hint, "google cuenta sesion login", |a, ui, _| {
+            if a.cx.pill(ui, "", if waiting { "Cancelar" } else { "Entrar" }, !waiting, false).clicked() {
+                a.cx.act(Act::SignIn);
+            }
+        });
+        r.row("Qué se guarda", "Me gusta, listas, álbumes y artistas. La primera vez se juntan sin borrar nada.", "nube", |_, _, _| {});
+        return;
+    };
+    r.row(me.short(), &me.email, "google cuenta sesion salir", |a, ui, _| {
+        if a.cx.pill(ui, "", "Cerrar sesión", false, false).clicked() {
+            a.cx.act(Act::SignOut);
+        }
+    });
+    let (g, a) = (r.app.lib.taste("genres").join(", "), r.app.lib.taste("artists").join(", "));
+    let taste = [g, a].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ");
+    r.row("Tus gustos", if taste.is_empty() { "Elígelos en la app del celular y aparecerán aquí." } else { &taste }, "generos artistas", |_, _, _| {});
+    let busy = r.app.acc.job.is_some();
+    let hint = match r.app.acc.done {
+        _ if !err.is_empty() => format!("{err}. Se reintenta sola."),
+        None => "Sincronizando…".into(),
+        Some(t) if t.elapsed().as_secs() < 60 => "Al día.".into(),
+        Some(t) => format!("Al día hace {} min.", t.elapsed().as_secs() / 60),
+    };
+    r.row("Biblioteca en la nube", &hint, "sincronizar", |a, ui, _| {
+        if a.cx.pill(ui, "", if busy { "Sincronizando…" } else { "Sincronizar ahora" }, false, false).clicked() && !busy {
+            a.cx.act(Act::Sync);
+        }
+    });
 }

@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.History
@@ -196,6 +197,9 @@ fun AccountScreen(
                         Option(Icons.Rounded.AutoAwesome, "Gustos musicales", "Ajusta lo que te recomendamos", onOpenTastes)
                         Option(Icons.Rounded.Settings, "Ajustes", "Sonido, apariencia y más", onOpenSettings)
                         if (session != null) {
+                            val cloud = (context.applicationContext as PoPMusicApplication).cloudSync
+                            val status by cloud.status.collectAsState()
+                            Option(Icons.Rounded.CloudSync, "Biblioteca en la nube", status, cloud::now)
                             Option(Icons.Rounded.Logout, "Cerrar sesión", null, onSignOut)
                         } else {
                             Option(Icons.Rounded.Login, "Iniciar sesión", "Guarda tu música en la nube", onOpenAuth)

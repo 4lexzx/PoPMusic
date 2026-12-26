@@ -290,8 +290,9 @@ pub fn resolve_many(ts: &[Track]) -> bool {
 }
 
 /// Guarda qué vídeo es: si se interrumpe la carga, no hay que buscarlo otra vez.
-fn remember(t: &Track, id: &str) {
+pub fn remember(t: &Track, id: &str) {
     let mut r = RES.lock().unwrap();
+    r.load();
     let h = r.cache.entry(key(t)).or_default();
     if h.id != id {
         *h = Hit { id: id.into(), ..Default::default() };

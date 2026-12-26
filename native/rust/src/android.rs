@@ -106,6 +106,21 @@ pub extern "system" fn Java_com_popmusic_app_core_PopCore_blur(env: JNIEnv, _: J
     crate::blur::blur(&mut v, w, h, r);
     let _ = env.set_int_array_region(&px, 0, &v);
 }
+/// Clave con la que la PC y el celular reconocen la misma canción.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_popmusic_app_core_PopCore_cloudKey(mut env: JNIEnv, _: JClass, title: JString, artist: JString) -> jstring {
+    let (title, artist) = (text(&mut env, &title), text(&mut env, &artist));
+    let k = catch_unwind(|| crate::text::cloud_key(&title, &artist)).unwrap_or_default();
+    env.new_string(k).map_or(std::ptr::null_mut(), |s| s.into_raw())
+}
+/// Sincroniza la biblioteca con la nube. `ask`: servidor, estado y lo que hay aquí.
+/// Devuelve lo que hay que cambiar, o `{"error": …}`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_popmusic_app_core_PopCore_cloudSync(mut env: JNIEnv, _: JClass, ask: JString) -> jstring {
+    let ask = text(&mut env, &ask);
+    let out = catch_unwind(|| crate::cloud::sync_json(&ask)).unwrap_or_else(|_| r#"{"error":"No se pudo sincronizar"}"#.into());
+    env.new_string(out).map_or(std::ptr::null_mut(), |s| s.into_raw())
+}
 /// Letra con tiempos por palabra, en JSON. Nulo si no hay.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_popmusic_app_core_PopCore_lyrics(mut env: JNIEnv, _: JClass, title: JString, artist: JString, ms: jlong, video: JString) -> jstring {

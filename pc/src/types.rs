@@ -22,6 +22,9 @@ pub struct Track {
     pub explicit: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub album: Option<AlbumRef>,
+    /// Con qué clave está en la nube, si vino de ahí.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cloud_key: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -86,6 +89,9 @@ pub struct Playlist {
     pub created_at: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// Datos que solo usa el celular; se devuelven tal cual.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extra: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -96,6 +102,14 @@ pub struct Library {
     pub playlists: Vec<Playlist>,
     pub albums: Vec<Album>,
     pub artists: Vec<Artist>,
+    /// Gustos elegidos en el celular: `genres` y `artists` (y lo de podcasts).
+    #[serde(skip_serializing_if = "serde_json::Value::is_null")]
+    pub taste: serde_json::Value,
+}
+impl Library {
+    pub fn taste(&self, what: &str) -> Vec<&str> {
+        self.taste[what].as_array().into_iter().flatten().filter_map(|v| v.as_str()).collect()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

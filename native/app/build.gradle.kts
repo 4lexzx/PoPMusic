@@ -12,7 +12,9 @@ val localProperties = Properties().apply {
         file.inputStream().use { stream -> load(stream) }
     }
 }
-val supabaseUrl = localProperties.getProperty("supabase.url") ?: ""
+// Solo pruebas: `-PpruebaNube=http://127.0.0.1:5610` usa un servidor simulado, en una app aparte.
+val pruebaNube = findProperty("pruebaNube") as String?
+val supabaseUrl = pruebaNube ?: localProperties.getProperty("supabase.url") ?: ""
 val supabaseAnonKey = localProperties.getProperty("supabase.anonKey") ?: ""
 val updateManifestUrl = localProperties.getProperty("update.url")
     ?: "https://raw.githubusercontent.com/4lexzx/PoPMusic/main/native/update.json"
@@ -39,8 +41,8 @@ android {
         applicationId = "com.popmusic.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 14
-        versionName = "0.1.14"
+        versionCode = 15
+        versionName = "0.1.15"
 
         // El motor en Rust (rust/compilar.sh) se compila para estas.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
@@ -82,6 +84,7 @@ android {
                 "proguard-rules.pro",
             )
         }
+        debug { if (pruebaNube != null) applicationIdSuffix = ".prueba" }
         create("perf") {
             initWith(getByName("release"))
             isDebuggable = false

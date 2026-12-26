@@ -35,7 +35,11 @@ class YouTubeBusyException(cause: Throwable) :
  * Todos (reproductor, precarga y listas) comparten la misma petición en vuelo
  * por canción, y las direcciones se guardan en disco hasta que caducan.
  */
-class AudioUrlCache(context: Context) {
+class AudioUrlCache(
+    context: Context,
+    /** Vídeo de una canción que llegó de la PC sin él. */
+    private val videoFor: suspend (String) -> String?,
+) {
 
     private val file = File(context.filesDir, "audio_urls.json")
     private val entries = ConcurrentHashMap<String, Entry>()
@@ -98,7 +102,7 @@ class AudioUrlCache(context: Context) {
             scope.async {
                 try {
                     val start = SystemClock.elapsedRealtime()
-                    youtube.audioUrl(videoId, quality).also {
+                    youtube.audioUrl(realId(videoId), quality).also {
                         Log.d("SkipPerf", "url $videoId ${SystemClock.elapsedRealtime() - start} ms")
                         entries[key] = Entry(it, expiry(it))
                         persist()
@@ -119,6 +123,10 @@ class AudioUrlCache(context: Context) {
             if (forPlayer) playerWaiting = 0L
         }
     }
+
+    private suspend fun realId(id: String): String =
+        if (VIDEO_ID.matches(id)) id
+        else videoFor(id) ?: throw SongUnavailableException(IOException("Sin vídeo para $id"))
 
     private fun busy(cause: Exception): YouTubeBusyException {
         Log.w(TAG, "YouTube limita las peticiones: precargas en pausa")

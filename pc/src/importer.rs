@@ -149,7 +149,7 @@ pub fn score(t: &Track, it: &Item) -> f64 {
     title * 0.55 + artist * 0.3 + dur * 0.15
 }
 
-fn find(it: &Item) -> Option<Track> {
+pub fn find(it: &Item) -> Option<Track> {
     for q in [format!("artist:\"{}\" track:\"{}\"", it.artist, it.title), format!("{} {}", it.artist, it.title)] {
         let Ok(v) = net::search_tracks_raw(&q, 6) else { continue };
         let mut best: Option<(f64, Track)> = None;

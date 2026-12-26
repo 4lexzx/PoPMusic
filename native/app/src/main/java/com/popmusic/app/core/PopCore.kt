@@ -41,6 +41,12 @@ object PopCore {
     /** Desenfoca la imagen en el sitio (ARGB, un entero por píxel). */
     @JvmStatic external fun blur(pixels: IntArray, width: Int, height: Int, radius: Int)
 
+    /** Clave con la que la PC y el celular reconocen la misma canción. */
+    @JvmStatic external fun cloudKey(title: String, artist: String): String
+
+    /** Sincroniza la biblioteca con la nube (mismas reglas que la PC). */
+    @JvmStatic external fun cloudSync(request: String): String
+
     /** Letra en JSON con tiempos por palabra, o null. Con duración 0, solo la medida sobre [videoId]. */
     @JvmStatic external fun lyrics(title: String, artist: String, durationMs: Long, videoId: String): String?
 }

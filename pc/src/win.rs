@@ -124,3 +124,47 @@ pub fn hide(title: &str) {
         }
     }
 }
+
+/// Abre una dirección en el navegador del usuario.
+pub fn open_url(url: &str) {
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    // En las pruebas hace de navegador la propia app.
+    if cfg!(feature = "prueba") && std::env::var_os("POPMUSIC_NUBE").is_some() {
+        let u = url.to_string();
+        std::thread::spawn(move || crate::net::AGENT.get(&u).call().is_ok());
+        return;
+    }
+    unsafe {
+        ShellExecuteW(std::ptr::null_mut(), wide("open").as_ptr(), wide(url).as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL);
+    }
+}
+
+/// Cifra datos para que solo los lea este usuario de Windows.
+pub fn protect(b: &[u8]) -> Option<Vec<u8>> {
+    crypt(b, true)
+}
+pub fn unprotect(b: &[u8]) -> Option<Vec<u8>> {
+    crypt(b, false)
+}
+fn crypt(b: &[u8], lock: bool) -> Option<Vec<u8>> {
+    use windows_sys::Win32::{
+        Foundation::LocalFree,
+        Security::Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData},
+    };
+    let i = CRYPT_INTEGER_BLOB { cbData: b.len() as u32, pbData: b.as_ptr() as *mut u8 };
+    let mut o = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+    let n = std::ptr::null();
+    unsafe {
+        let ok = if lock {
+            CryptProtectData(&i, n, n as _, n as _, n as _, CRYPTPROTECT_UI_FORBIDDEN, &mut o)
+        } else {
+            CryptUnprotectData(&i, std::ptr::null_mut(), n as _, n as _, n as _, CRYPTPROTECT_UI_FORBIDDEN, &mut o)
+        };
+        if ok == 0 || o.pbData.is_null() {
+            return None;
+        }
+        let v = std::slice::from_raw_parts(o.pbData, o.cbData as usize).to_vec();
+        LocalFree(o.pbData as _);
+        Some(v)
+    }
+}

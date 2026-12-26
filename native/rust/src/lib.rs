@@ -6,6 +6,8 @@
 pub mod audio;
 mod android;
 pub mod blur;
+#[path = "../../../pc/src/cloud.rs"]
+pub mod cloud;
 #[path = "../../../pc/src/lyrics.rs"]
 pub mod lyrics;
 #[path = "../../../pc/src/net.rs"]

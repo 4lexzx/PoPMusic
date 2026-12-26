@@ -45,6 +45,13 @@ pub const GENRES: &[(u32, &str)] = &[
     (98, "Clásica"), (129, "Jazz"), (84, "Country"), (466, "Folk"), (464, "Metal"), (144, "Reggae"), (153, "Blues"), (173, "Cine y juegos"),
 ];
 
+/// Géneros de la app del celular → catálogo de la PC (gana el primero que encaje).
+const LIKES: &[(&str, u32)] = &[
+    ("reggaeton", 197), ("latin", 197), ("salsa", 197), ("bachata", 197), ("cumbia", 197), ("merengue", 197), ("corrido", 197), ("regional", 197), ("banda", 197), ("balada", 197),
+    ("trap", 116), ("rap", 116), ("hip", 116), ("r&b", 165), ("soul", 165), ("metal", 464), ("indie", 85), ("altern", 85), ("rock", 152), ("electr", 106), ("house", 106), ("techno", 106),
+    ("dance", 113), ("edm", 113), ("k-pop", 132), ("pop", 132), ("jazz", 129), ("blues", 153), ("clasic", 98), ("country", 84), ("folk", 466), ("reggae", 144), ("banda sonora", 173), ("cine", 173),
+];
+
 /// Artistas que más tienes guardados, por peso.
 pub fn profile(favorites: &[Track], recent: &[Track], playlist_songs: &[Track]) -> Vec<Seed> {
     let mut order: Vec<Seed> = vec![];
@@ -130,6 +137,8 @@ pub struct Engine {
     seeds: Vec<Seed>,
     country: String,
     round: usize,
+    /// Géneros que elegiste en tus gustos.
+    liked: Vec<(u32, &'static str)>,
     genres: Option<Vec<(u32, &'static str)>>,
 }
 
@@ -159,10 +168,29 @@ impl Engine {
             seeds,
             country: country.into(),
             round: 0,
+            liked: vec![],
             genres: None,
         };
         e.plan();
         e
+    }
+
+    /// Los géneros de tus gustos van por delante de los detectados.
+    pub fn liking(mut self, genres: &[&str]) -> Self {
+        for g in genres {
+            let g = strip_marks(g).to_lowercase();
+            if let Some(x) = LIKES.iter().find(|x| g.contains(x.0)).and_then(|x| GENRES.iter().find(|y| y.0 == x.1))
+                && !self.liked.contains(x)
+            {
+                self.liked.push(*x);
+            }
+        }
+        if self.seeds.is_empty() {
+            for (n, g) in self.liked.iter().enumerate().rev() {
+                self.tasks.push_front(Task::GenreTop(g.0, g.1, format!("gusto-{n}")));
+            }
+        }
+        self
     }
 
     fn plan(&mut self) {
@@ -267,7 +295,9 @@ impl Engine {
                 self.refill();
             }
             if self.genres.is_none() && self.tasks.iter().take(count).any(|t| matches!(t, Task::Genre(_))) {
-                self.genres = Some(detect_genres(&self.seeds));
+                let mut g = self.liked.clone();
+                g.extend(detect_genres(&self.seeds).into_iter().filter(|x| !self.liked.contains(x)));
+                self.genres = Some(g);
             }
             let batch: Vec<Task> = (0..count - out.len()).filter_map(|_| self.tasks.pop_front()).collect();
             let genres = self.genres.clone().unwrap_or_default();

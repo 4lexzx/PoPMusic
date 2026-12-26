@@ -5,6 +5,7 @@ import android.os.StrictMode
 import android.os.SystemClock
 import android.util.Log
 import com.popmusic.app.data.auth.AuthRepository
+import com.popmusic.app.data.cloud.CloudSync
 import com.popmusic.app.data.downloads.DownloadRepository
 import com.popmusic.app.data.images.newImageLoader
 import com.popmusic.app.data.info.ArtistInfoRepository
@@ -56,7 +57,10 @@ class PoPMusicApplication : Application() {
     }
 
     /** Caché en disco de URLs de audio resueltas (arranque perezoso, sin coste inicial). */
-    val audioUrlCache: AudioUrlCache by lazy { AudioUrlCache(this) }
+    val audioUrlCache: AudioUrlCache by lazy { AudioUrlCache(this, cloudSync::videoFor) }
+
+    /** La misma biblioteca en la PC y el celular al entrar con la misma cuenta. */
+    val cloudSync: CloudSync by lazy { CloudSync(this, libraryRepository, authRepository, preferences) }
 
     /**
      * Motor de importación/sincronización con YouTube y Spotify. Es perezoso para
@@ -111,6 +115,7 @@ class PoPMusicApplication : Application() {
         coil3.SingletonImageLoader.setSafe { warmedImageLoader ?: newImageLoader(it) }
         Thread({ warmedImageLoader = newImageLoader(this) }, "coil-warmup").start()
         authRepository.restore()
+        cloudSync.start()
         Log.d(STARTUP_TAG, "Application.onCreate total ${SystemClock.uptimeMillis() - START_UPTIME}ms")
     }
 

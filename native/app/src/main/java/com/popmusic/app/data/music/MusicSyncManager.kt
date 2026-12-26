@@ -2,6 +2,7 @@ package com.popmusic.app.data.music
 
 import android.content.Context
 import android.util.Log
+import com.popmusic.app.data.cloud.CloudSync
 import com.popmusic.app.data.library.LibraryRepository
 import com.popmusic.app.data.library.LibraryState
 import com.popmusic.app.data.youtube.YouTubeRepository
@@ -464,7 +465,7 @@ class MusicSyncManager(
 
                 val alreadyPushed = pushed[playlist.id]?.get(service)
                 val newSongs = playlist.songs.filter { song ->
-                    alreadyPushed?.contains(song.id) != true
+                    CloudSync.isVideo(song.id) && alreadyPushed?.contains(song.id) != true
                 }
                 if (newSongs.isEmpty()) continue
 
@@ -516,7 +517,7 @@ class MusicSyncManager(
         var count = 0
         val already = pushed[playlist.id]?.get(repository.service)
         playlist.songs.forEach { song ->
-            if (already?.contains(song.id) == true) return@forEach
+            if (already?.contains(song.id) == true || !CloudSync.isVideo(song.id)) return@forEach
             val ok = runCatching {
                 repository.addToPlaylist(externalId, song.toExternal(repository.service))
             }.getOrDefault(false)

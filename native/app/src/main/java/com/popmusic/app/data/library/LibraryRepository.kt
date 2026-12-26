@@ -275,18 +275,43 @@ class LibraryRepository(context: Context) {
             .toString(2)
     }.getOrNull()
 
-    private fun mutate(block: (LibraryState) -> LibraryState) {
-        _state.value = block(_state.value)
-        persist()
+    /**
+     * Pone lo que llegó de la nube, solo si nadie tocó la biblioteca desde
+     * [from]. Al volver ya está en disco: el estado de la sincronización se
+     * guarda después, y si dijera algo que aquí falta parecería un borrado.
+     */
+    fun applyCloud(from: LibraryState, next: LibraryState): Boolean = synchronized(lock) {
+        val now = _state.value
+        if (now.favorites != from.favorites || now.playlists != from.playlists) return false
+        _state.value = now.copy(favorites = next.favorites, playlists = next.playlists)
+        write()
     }
 
-    private fun persist() {
-        val json = encode(_state.value) ?: return
-        scope.launch {
-            runCatching { file.writeText(json) }
-                .onFailure { Log.e(TAG, "No se pudo guardar la biblioteca", it) }
-        }
+    /** La canción [oldId] ya tiene vídeo: se usa ese en toda la biblioteca. */
+    fun replaceSong(oldId: String, videoId: String) = mutate { current ->
+        fun List<Song>.swap() =
+            if (none { it.id == oldId }) this
+            else map { if (it.id == oldId) it.copy(id = videoId) else it }.distinctBy { it.id }
+        current.copy(
+            favorites = current.favorites.swap(),
+            playlists = current.playlists.map { it.copy(songs = it.songs.swap()) },
+        )
     }
+
+    private val lock = Any()
+
+    private fun mutate(block: (LibraryState) -> LibraryState) {
+        synchronized(lock) { _state.value = block(_state.value) }
+        scope.launch { synchronized(lock) { write() } }
+    }
+
+    /** Escribe lo último, entero o nada. */
+    private fun write(): Boolean = runCatching {
+        val json = checkNotNull(encode(_state.value))
+        val part = File(file.path + ".part")
+        part.writeText(json)
+        check(part.renameTo(file))
+    }.onFailure { Log.e(TAG, "No se pudo guardar la biblioteca", it) }.isSuccess
 
     private fun load(): LibraryState {
         if (!file.exists()) return LibraryState()
@@ -366,6 +391,7 @@ class LibraryRepository(context: Context) {
                         artist = item.optString("artist"),
                         durationSeconds = item.optLong("durationSeconds"),
                         thumbnailUrl = item.optString("thumbnailUrl").takeIf { it.isNotBlank() },
+                        cloudKey = item.optString("cloudKey").takeIf { it.isNotBlank() },
                     ),
                 )
             }
@@ -378,6 +404,7 @@ class LibraryRepository(context: Context) {
         .put("artist", artist)
         .put("durationSeconds", durationSeconds)
         .put("thumbnailUrl", thumbnailUrl ?: "")
+        .put("cloudKey", cloudKey)
 
     companion object {
         const val FAVORITES_ID = "favoritos"

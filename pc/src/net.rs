@@ -146,6 +146,7 @@ pub fn map_track(t: &Value, album: Option<&Value>) -> Track {
         duration_ms: t["duration"].as_f64().unwrap_or(0.0) * 1000.0,
         explicit: t["explicit_lyrics"].as_bool().unwrap_or(false),
         album: dz_id(&al["id"]).map(|id| AlbumRef { id, title: s(&al["title"]) }),
+        cloud_key: None,
     }
 }
 
@@ -331,6 +332,7 @@ fn it_track(r: &Value) -> Track {
         duration_ms: r["durationMs"].as_f64().unwrap_or(0.0),
         explicit: r["explicit"].as_bool().unwrap_or(false),
         album: serde_json::from_value(r["album"].clone()).ok(),
+        cloud_key: None,
     }
 }
 pub fn country_top(country: &str) -> Res<Vec<Track>> {

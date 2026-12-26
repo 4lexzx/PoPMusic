@@ -1,4 +1,6 @@
+pub mod account;
 pub mod audio;
+pub mod cloud;
 pub mod engine;
 pub mod importer;
 pub mod lyrics;

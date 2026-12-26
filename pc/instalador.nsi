@@ -4,7 +4,7 @@ Unicode true
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
 !ifndef VERSION
-  !define VERSION "0.5.2"
+  !define VERSION "0.6.0"
 !endif
 !define REG "Software\Microsoft\Windows\CurrentVersion\Uninstall\PoPMusicNative"
 ; Versión anterior (Electron).

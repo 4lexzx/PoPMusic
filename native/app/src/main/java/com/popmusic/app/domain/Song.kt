@@ -11,4 +11,6 @@ data class Song(
     val durationSeconds: Long = 0L,
     val thumbnailUrl: String? = null,
     val streamUrl: String? = null,
+    /** Clave en la nube, si la canción llegó de ahí. */
+    val cloudKey: String? = null,
 )
