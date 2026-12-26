@@ -197,6 +197,11 @@ impl Overlay {
 
 fn draw(ui: &mut egui::Ui, st: &Mutex<State>, eng: &Handle) {
     let ctx = ui.ctx().clone();
+    // Windows puede tomarla por la ventana principal: cerrarla es cerrar la app.
+    if ctx.input(|i| i.viewport().close_requested()) {
+        ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
+        ctx.request_repaint_of(ViewportId::ROOT);
+    }
     let s: Snap = eng.snap();
     let r = Rect::from_min_size(pos2(0.0, 0.0), SIZE).shrink(2.0);
     let p = ui.painter().clone();
