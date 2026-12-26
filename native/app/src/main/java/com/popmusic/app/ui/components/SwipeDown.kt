@@ -1,5 +1,12 @@
 package com.popmusic.app.ui.components
 
+import com.popmusic.app.ui.theme.LocalReduceMotion
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -26,8 +33,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 /** Pantalla que se cierra bajándola con el dedo, desde cualquier sitio. */
-class SwipeDownState internal constructor(private val scope: CoroutineScope, density: Float) {
-    private val anim = Animatable(0f)
+class SwipeDownState internal constructor(private val scope: CoroutineScope, density: Float, start: Float) {
+    private val anim = Animatable(start)
     private var target = 0f
     private var up = 0f
     private var closing = false
@@ -40,6 +47,12 @@ class SwipeDownState internal constructor(private val scope: CoroutineScope, den
     private val upDistance = 70f * density
 
     val offset: Float get() = anim.value
+
+    /** Sube desde abajo la primera vez, ya montada: así no se salta el principio. */
+    internal suspend fun enter() {
+        repeat(2) { withFrameNanos { } }
+        anim.animateTo(0f, spring(Spring.DampingRatioNoBouncy, 340f))
+    }
 
     internal fun begin() {
         up = 0f
@@ -69,13 +82,18 @@ class SwipeDownState internal constructor(private val scope: CoroutineScope, den
         up = 0f
     }
 
+    /** Cierra la pantalla bajándola, igual que con el dedo. */
+    fun leave() {
+        if (!closing) dismiss(0f)
+    }
+
     // En un ámbito propio: otro toque no puede cancelar el cierre.
     private fun dismiss(velocity: Float) {
         closing = true
         scope.launch {
             anim.animateTo(
                 height,
-                spring(Spring.DampingRatioNoBouncy, 300f, visibilityThreshold = 24f),
+                spring(Spring.DampingRatioNoBouncy, 380f, visibilityThreshold = 24f),
                 velocity.coerceAtLeast(0f),
             )
             close()
@@ -114,12 +132,22 @@ fun rememberSwipeDown(onClose: () -> Unit, onSwipeUp: (() -> Unit)? = null): Swi
     val density = LocalDensity.current.density
     val currentClose by rememberUpdatedState(onClose)
     val currentUp by rememberUpdatedState(onSwipeUp)
-    return remember(density) {
-        SwipeDownState(scope, density).apply {
+    var entered by rememberSaveable { mutableStateOf(false) }
+    val still = LocalReduceMotion.current
+    val start = if (entered || still) 0f else LocalWindowInfo.current.containerSize.height.toFloat()
+    val state = remember(density) {
+        SwipeDownState(scope, density, start).apply {
             close = { currentClose() }
             if (onSwipeUp != null) swipeUp = { currentUp?.invoke() }
         }
     }
+    LaunchedEffect(state) {
+        if (!entered) {
+            entered = true
+            if (start > 0f) state.enter()
+        }
+    }
+    return state
 }
 
 /** Pantalla entera: se baja desde cualquier sitio. */

@@ -122,7 +122,14 @@ fun AppBackground(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .then(
+                // Las manchas difuminadas se ven igual pintadas en pequeño.
+                if (settings.mode == BackgroundMode.ANIMATED && animatedPreset(settings.presetId).kind in SoftKinds) {
+                    Modifier.lowRes(6)
+                } else {
+                    Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                },
+            )
             .background(Black),
     ) {
         when (settings.mode) {
@@ -166,6 +173,8 @@ fun AppBackground(
         }
     }
 }
+
+private val SoftKinds = setOf(MotionKind.MIST, MotionKind.AURORA, MotionKind.BREATH)
 
 /** Tiñe la paleta de toda la app según el fondo elegido. */
 internal fun applyAmbientPalette(settings: BackgroundSettings, imageTint: Color? = null) {

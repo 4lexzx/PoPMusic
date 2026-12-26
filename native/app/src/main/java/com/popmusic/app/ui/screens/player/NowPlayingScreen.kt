@@ -1,5 +1,6 @@
 package com.popmusic.app.ui.screens.player
 
+import androidx.activity.compose.BackHandler
 import com.popmusic.app.ui.components.swipeDown
 import com.popmusic.app.ui.components.rememberSwipeDown
 import com.popmusic.app.ui.components.DownloadButton
@@ -137,8 +138,6 @@ import com.popmusic.app.ui.components.WavyDisc
 import com.popmusic.app.ui.components.MusicLoader
 import com.popmusic.app.ui.components.PopIconButton
 import com.popmusic.app.ui.components.PopLogo
-import com.popmusic.app.ui.glass.backdrop.backdrops.LayerBackdrop
-import com.popmusic.app.ui.glass.backdrop.backdrops.layerBackdrop
 import com.popmusic.app.ui.screens.lyrics.LyricsViewModel
 import com.popmusic.app.ui.theme.Ambient
 import com.popmusic.app.ui.theme.Ink
@@ -181,7 +180,6 @@ fun NowPlayingScreen(
     onViewOnYouTube: () -> Unit = {},
     onSetRingtone: () -> Unit = {},
     positionProvider: () -> Long,
-    ambientBackdrop: LayerBackdrop? = null,
     /** Oculta la carátula y deja un botón play/pause compacto (Echo). */
     hideArtwork: Boolean = false,
     /** Fondo animado con zoom lento (Canvas/Ambient). */
@@ -210,6 +208,7 @@ fun NowPlayingScreen(
 
     // Bajar cierra; subir abre la letra.
     val swipe = rememberSwipeDown(onClose = onBack, onSwipeUp = onOpenLyrics)
+    BackHandler { swipe.leave() }
 
     Box(
         modifier = modifier
@@ -220,14 +219,7 @@ fun NowPlayingScreen(
         // propio Box para que el cristal muestre exactamente lo que se ve.
         Box(
             modifier = Modifier
-                .fillMaxSize()
-                .then(
-                    if (ambientBackdrop != null) {
-                        Modifier.layerBackdrop(ambientBackdrop)
-                    } else {
-                        Modifier
-                    },
-                ),
+                .fillMaxSize(),
         ) {
             PlayerPaletteWash(
                 motion = ambientMotion,
@@ -243,7 +235,7 @@ fun NowPlayingScreen(
                 .navigationBarsPadding(),
         ) {
             PlayerChrome(
-                onBack = onBack,
+                onBack = swipe::leave,
                 onOpenInfo = onOpenInfo,
                 onShare = onShare,
                 onViewOnYouTube = onViewOnYouTube,
@@ -863,7 +855,7 @@ private fun rememberSmoothPosition(positionProvider: () -> Long): State<Long> {
     LaunchedEffect(Unit) {
         while (true) {
             position.longValue = positionProvider()
-            delay(100)
+            delay(50)
         }
     }
     return position
@@ -937,7 +929,7 @@ private fun PlayerSyncedLine(
             val currentLine = remember(smoothPosition, lines, offsetMs) {
                 derivedStateOf {
                     val position = (smoothPosition.value - offsetMs).coerceAtLeast(0L)
-                    val index = lines.indexAt(position)
+                    val index = lines.indexAt(position + 120L)
                     val line = lines.getOrNull(index)
                     when {
                         // Antes de la primera línea o en marcador instrumental.

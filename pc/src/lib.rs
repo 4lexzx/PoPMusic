@@ -5,6 +5,7 @@ pub mod engine;
 pub mod importer;
 pub mod lyrics;
 pub mod net;
+pub mod onset;
 pub mod recommend;
 pub mod song;
 pub mod store;

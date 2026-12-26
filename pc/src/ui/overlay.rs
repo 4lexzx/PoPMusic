@@ -12,7 +12,8 @@ use std::{
 };
 
 const TITLE: &str = "PoP Music · superposición";
-const SIZE: Vec2 = vec2(336.0, 58.0);
+const SIZE: Vec2 = vec2(367.0, 58.0);
+const ROW: f32 = 34.0;
 
 #[derive(Default)]
 struct State {
@@ -20,10 +21,20 @@ struct State {
     art: Option<TextureId>,
     liked: bool,
     song: Color32,
+    /// Dibujos hechos desde que se pidió mostrarla.
+    fresh: u8,
+    /// Desplegado con la cola y las listas.
+    menu: bool,
+    lists: Vec<(String, String)>,
+    /// Aviso corto en lugar del artista y hasta cuándo.
+    note: Option<(String, f64)>,
     acts: Vec<Cmd2>,
 }
 enum Cmd2 {
     Like(Track),
+    Queue(Track),
+    Add(String, Track),
+    New(Track),
     Open,
     Hide,
 }
@@ -35,6 +46,9 @@ pub struct Overlay {
     manual: bool,
     mini: bool,
     born: bool,
+    /// Última vez que se tocó algo en la app.
+    touched: f64,
+    hooked: bool,
     #[cfg(windows)]
     _keys: Option<global_hotkey::GlobalHotKeyManager>,
     toggled: Arc<Mutex<bool>>,
@@ -69,6 +83,8 @@ impl Overlay {
             manual: false,
             mini: false,
             born: false,
+            touched: 0.0,
+            hooked: false,
             #[cfg(windows)]
             _keys: keys,
             toggled,
@@ -78,13 +94,23 @@ impl Overlay {
     fn set(&mut self, ctx: &Context, on: bool) {
         if self.shown != on {
             self.shown = on;
-            self.st.lock().unwrap().shown = on;
-            ctx.send_viewport_cmd_to(id(), ViewportCommand::Visible(on));
+            {
+                let mut s = self.st.lock().unwrap();
+                (s.shown, s.fresh) = (on, 0);
+                if std::mem::take(&mut s.menu) {
+                    ctx.send_viewport_cmd_to(id(), ViewportCommand::InnerSize(SIZE));
+                }
+            }
+            // La ventana sigue abierta y tapada: aparece cuando ya está pintada.
+            crate::win::accessory(TITLE, false);
+            if on {
+                ctx.send_viewport_cmd_to(id(), ViewportCommand::Visible(true));
+            }
             ctx.request_repaint_of(id());
         }
     }
     pub fn on_minimize(&mut self, ctx: &Context, cx: &Cx) {
-        if self.born && cx.set.overlay && cx.set.overlay_on_minimize && cx.snap.current().is_some() && cx.snap.playing {
+        if cx.set.overlay && cx.set.overlay_on_minimize && cx.snap.current().is_some() && cx.snap.playing {
             self.set(ctx, true);
         }
     }
@@ -108,12 +134,20 @@ impl Overlay {
         let mut s = self.st.lock().unwrap();
         s.liked = cx.snap.current().is_some_and(|t| cx.favs.contains(&t.id));
         s.song = super::player::lift(cx.song, true);
+        s.lists = cx.lists.iter().rev().take(8).cloned().collect();
         let acts = std::mem::take(&mut s.acts);
         drop(s);
         let mut out = vec![];
         for a in acts {
             match a {
                 Cmd2::Like(t) => out.push(Act::Fav(t)),
+                Cmd2::Queue(t) => out.push(Act::Enqueue(vec![t])),
+                Cmd2::Add(l, t) => out.push(Act::AddTo(l, t)),
+                Cmd2::New(t) => {
+                    self.st.lock().unwrap().acts.push(Cmd2::Open);
+                    ctx.request_repaint();
+                    out.push(Act::Ask(Box::new(super::Dialog::New { import: false, text: String::new(), error: String::new(), for_track: Some(t) })));
+                }
                 Cmd2::Hide => {
                     self.manual = false;
                     self.set(ctx, false);
@@ -131,13 +165,23 @@ impl Overlay {
 
     /// Declara la ventana (oculta mientras no haga falta).
     pub fn declare(&mut self, ctx: &Context, cx: &Cx) {
-        // Se crea un poco después de abrir: no retrasa el arranque.
-        if !cx.set.overlay || cx.snap.current().is_none() || (!self.born && cx.now < 2.0) {
-            if cx.now < 2.0 {
-                ctx.request_repaint_after(Duration::from_secs_f64(2.05 - cx.now));
-            }
+        if !cx.set.overlay || cx.snap.current().is_none() {
             self.born = false;
+            self.hooked = false;
             return;
+        }
+        // Crearla para el dibujo un tercio de segundo: se espera a que no haya
+        // nadie moviendo nada, o a que haga falta ya.
+        if !self.born && !self.shown {
+            if ctx.input(|i| !i.events.is_empty() || i.pointer.is_moving() || i.pointer.any_down() || i.smooth_scroll_delta() != Vec2::ZERO) {
+                self.touched = cx.now;
+            }
+            let away = !ctx.input(|i| i.focused);
+            let rest = cx.now - self.touched;
+            if cx.now < 2.0 || (rest < 4.0 && !away) || cx.busy {
+                ctx.request_repaint_after(Duration::from_millis(500));
+                return;
+            }
         }
         self.born = true;
         let mon = ctx.input(|i| i.viewport().monitor_size).unwrap_or(vec2(1536.0, 864.0));
@@ -156,11 +200,14 @@ impl Overlay {
             .with_taskbar(false)
             .with_active(false)
             .with_always_on_top()
-            .with_visible(self.shown);
+            .with_visible(self.hooked);
         let (st, eng) = (self.st.clone(), self.eng.clone());
         ctx.show_viewport_deferred(id(), b, move |ui, _| draw(ui, &st, &eng));
-        #[cfg(windows)]
-        crate::win::accessory(TITLE);
+        // Buscar la ventana cuesta: basta con acertar una vez.
+        if !self.hooked {
+            self.hooked = crate::win::accessory(TITLE, false);
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
     }
     /// Carátula ya cargada por la ventana principal.
     pub fn art(&self, t: Option<TextureId>) {
@@ -170,12 +217,19 @@ impl Overlay {
 
 fn draw(ui: &mut egui::Ui, st: &Mutex<State>, eng: &Handle) {
     let ctx = ui.ctx().clone();
-    #[cfg(windows)]
-    crate::win::accessory(TITLE);
     let s: Snap = eng.snap();
     let r = Rect::from_min_size(pos2(0.0, 0.0), SIZE).shrink(2.0);
     let p = ui.painter().clone();
     let mut st = st.lock().unwrap();
+    // Se destapa cuando ya hay un dibujo entero en la ventana.
+    if st.shown && st.fresh < 3 {
+        st.fresh += 1;
+        if st.fresh == 3 {
+            crate::win::accessory(TITLE, true);
+        }
+        ctx.request_repaint();
+    }
+    let now = ctx.input(|i| i.time);
     p.rect_filled(r, cr(27.0), Color32::from_rgb(12, 12, 14));
     // Misma idea que el reproductor: la píldora se va coloreando.
     let (base, soft, n) = (Color32::from_rgb(12, 12, 14), 22.0, 11);
@@ -216,8 +270,11 @@ fn draw(ui: &mut egui::Ui, st: &Mutex<State>, eng: &Handle) {
         st.acts.push(Cmd2::Open);
         ctx.request_repaint_of(ViewportId::ROOT);
     }
+    st.note.take_if(|n| n.1 < now);
+    let note = st.note.is_some();
+    let sub = st.note.as_ref().map_or_else(|| t.artists.clone(), |n| n.0.clone());
     text(a.right() + 10.0, cy - 0.5, Align2::LEFT_BOTTOM, &t.title, F::Semi, 13.0, Color32::WHITE, 112.0);
-    text(a.right() + 10.0, cy + 0.5, Align2::LEFT_TOP, &t.artists, F::Reg, 11.4, Color32::from_gray(165), 112.0);
+    text(a.right() + 10.0, cy + 0.5, Align2::LEFT_TOP, &sub, F::Reg, 11.4, Color32::from_gray(if note { 235 } else { 165 }), 112.0);
     let mut x = r.right() - 20.0;
     let mut btn = |i: &str, size: f32, fill: bool, col: Color32, step: f32| -> bool {
         let q = Rect::from_center_size(pos2(x, cy), Vec2::splat(30.0));
@@ -243,9 +300,43 @@ fn draw(ui: &mut egui::Ui, st: &Mutex<State>, eng: &Handle) {
         eng.send(Cmd::Prev);
     }
     let liked = st.liked;
-    if btn(ic::HEART, 15.0, liked, if liked { Color32::from_rgb(244, 130, 168) } else { Color32::from_gray(190) }, 0.0) {
-        st.acts.push(Cmd2::Like(t));
+    if btn(ic::HEART, 15.0, liked, if liked { Color32::from_rgb(244, 130, 168) } else { Color32::from_gray(190) }, 31.0) {
+        st.acts.push(Cmd2::Like(t.clone()));
         ctx.request_repaint_of(ViewportId::ROOT);
+    }
+    let open = st.menu;
+    if btn(ic::PLUS, 15.0, false, if open { Color32::WHITE } else { Color32::from_gray(190) }, 0.0) {
+        st.menu = !open;
+        ctx.send_viewport_cmd(ViewportCommand::InnerSize(if open { SIZE } else { SIZE + vec2(0.0, 18.0 + ROW * (2 + st.lists.len()) as f32) }));
+        ctx.request_repaint();
+    }
+    if st.menu {
+        let mut rows = vec![(ic::QUEUE, "Añadir a la cola".to_string(), Cmd2::Queue(t.clone())), (ic::PLUS, "Nueva lista…".into(), Cmd2::New(t.clone()))];
+        rows.extend(st.lists.iter().map(|(id, n)| (ic::PLAYLIST, n.clone(), Cmd2::Add(id.clone(), t.clone()))));
+        let m = Rect::from_min_size(pos2(r.left(), SIZE.y + 4.0), vec2(r.width(), 10.0 + ROW * rows.len() as f32));
+        p.rect_filled(m, cr(20.0), Color32::from_rgb(12, 12, 14));
+        p.rect_stroke(m, cr(20.0), Stroke::new(1.0, Color32::from_white_alpha(34)), StrokeKind::Inside);
+        for (i, (icon, name, act)) in rows.into_iter().enumerate() {
+            let q = Rect::from_min_size(m.min + vec2(5.0, 5.0 + ROW * i as f32), vec2(m.width() - 10.0, ROW));
+            let res = ui.interact(q, Id::new(("fila", i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            if res.hovered() {
+                p.rect_filled(q, cr(15.0), Color32::from_white_alpha(24));
+            }
+            p.text(q.left_center() + vec2(22.0, 0.0), Align2::CENTER_CENTER, icon, font(F::Icon, 14.5), Color32::from_gray(200));
+            text(q.left() + 42.0, q.center().y, Align2::LEFT_CENTER, &name, F::Reg, 13.0, Color32::WHITE, q.width() - 56.0);
+            if res.clicked() {
+                st.note = match &act {
+                    Cmd2::Queue(_) => Some(("Añadida a la cola".into(), now + 1.8)),
+                    Cmd2::Add(..) => Some((format!("En {name}"), now + 1.8)),
+                    _ => None,
+                };
+                st.acts.push(act);
+                st.menu = false;
+                ctx.send_viewport_cmd(ViewportCommand::InnerSize(SIZE));
+                ctx.request_repaint_of(ViewportId::ROOT);
+                ctx.request_repaint();
+            }
+        }
     }
     if st.shown {
         ctx.request_repaint_after(Duration::from_millis(if s.playing { 200 } else { 700 }));

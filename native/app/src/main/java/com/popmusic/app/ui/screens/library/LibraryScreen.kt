@@ -105,8 +105,6 @@ import com.popmusic.app.ui.components.SyncTargetSelector
 import com.popmusic.app.ui.components.TrackRow
 import com.popmusic.app.ui.components.TopBarIcon
 import com.popmusic.app.ui.components.enterOnVisible
-import com.popmusic.app.ui.glass.backdrop.backdrops.LayerBackdrop
-import com.popmusic.app.ui.glass.backdrop.backdrops.layerBackdrop
 import com.popmusic.app.ui.navigation.LocalNavCollapsed
 import com.popmusic.app.ui.theme.Accent
 import com.popmusic.app.ui.theme.Danger
@@ -134,7 +132,6 @@ fun LibraryScreen(
     onOpenParty: () -> Unit,
     onOpenAccount: () -> Unit,
     onOpenSettings: () -> Unit,
-    contentBackdrop: LayerBackdrop? = null,
     miniVisible: Boolean = false,
     modifier: Modifier = Modifier,
     viewModel: LibraryViewModel = viewModel(),
@@ -226,14 +223,7 @@ fun LibraryScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .padding(horizontal = 16.dp)
-                .then(
-                    if (contentBackdrop != null) {
-                        Modifier.layerBackdrop(contentBackdrop)
-                    } else {
-                        Modifier
-                    },
-                ),
+                .padding(horizontal = 16.dp),
         ) {
             Spacer(Modifier.height(16.dp))
             Row(

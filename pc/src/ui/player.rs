@@ -44,7 +44,7 @@ pub fn bar(app: &mut App, ctx: &egui::Context, r: Rect, k: f32) {
         app.cx.glass.pane(&p, r, s);
 
         let cy = r.center().y;
-        let wide = r.width() > 700.0;
+        let wide = r.width() > 760.0;
         // Canción.
         let a = Rect::from_min_size(pos2(r.left() + 12.0, cy - 27.0), Vec2::splat(54.0));
         let ar = app.cx.hit(ui, a, id.with("art"));
@@ -78,6 +78,11 @@ pub fn bar(app: &mut App, ctx: &egui::Context, r: Rect, k: f32) {
         let mut x = r.right() - 30.0;
         if app.cx.icon_btn(ui, pos2(x, cy), 36.0, ic::QUEUE, 18.0, false, app.queue_open, "Cola", 1.0).clicked() {
             app.cx.act(Act::Queue);
+        }
+        x -= 40.0;
+        let more = app.cx.icon_btn(ui, pos2(x, cy), 36.0, ic::PLUS, 18.0, false, false, "Añadir a una lista o a la cola", 1.0);
+        if more.clicked() {
+            app.cx.open_menu(&more, &t, None);
         }
         x -= 40.0;
         if app.cx.icon_btn(ui, pos2(x, cy), 36.0, ic::MICROPHONE_STAGE, 18.0, false, false, "Letra (L)", 1.0).clicked() {
@@ -280,6 +285,9 @@ pub struct Lyrics {
     free: f64,
     last: f64,
     fx_open: bool,
+    /// Corrimiento que sale de escuchar la canción.
+    tune: Option<Job<f64>>,
+    tuned: bool,
 }
 
 const LEAD: f64 = 120.0;
@@ -363,21 +371,62 @@ impl Lyrics {
     }
 }
 
-pub fn full(app: &mut App, ctx: &egui::Context, all: Rect, k: f32, back: (Arc<Backdrop>, Arc<Backdrop>, f32)) {
-    let Some(t) = app.cx.snap.current().cloned() else { return };
-    // La letra se pide una vez por canción, con la duración del audio real.
-    let snap = app.cx.snap.clone();
-    if app.ly.id != t.id && !snap.loading {
-        let (a, b, d) = (t.title.clone(), t.artists.clone(), if snap.dur > 0.0 { snap.dur } else { t.duration_ms });
-        let v = crate::audio::video(&t);
-        app.ly = Lyrics { id: t.id.clone(), job: Some(Job::run(ctx, move || net::lyrics_for(&a, &b, d, &v))), ..Default::default() };
-    } else if app.ly.id != t.id {
-        app.ly = Lyrics { job: None, ..Default::default() };
+/// Busca la letra de lo que suena (una vez por canción, con la duración del
+/// audio real) y luego la pone a tiempo escuchando la propia canción.
+pub fn tend(app: &mut App, ctx: &egui::Context) {
+    let snap = &app.cx.snap;
+    let Some(t) = snap.current() else { return };
+    if app.ly.id != t.id {
+        if !snap.loading && (app.full || (snap.playing && app.cx.pos > 3000.0)) {
+            let (a, b, d) = (t.title.clone(), t.artists.clone(), if snap.dur > 0.0 { snap.dur } else { t.duration_ms });
+            let v = crate::audio::video(t);
+            app.ly = Lyrics { id: t.id.clone(), job: Some(Job::run(ctx, move || net::lyrics_for(&a, &b, d, &v))), ..Default::default() };
+        } else if !app.ly.id.is_empty() {
+            app.ly = Lyrics::default();
+        }
+        return;
     }
     if let Some(v) = app.ly.job.as_ref().and_then(|j| j.take()) {
         app.ly.job = None;
         app.ly.lines = v;
     }
+    if app.ly.job.is_some() || app.ly.tuned || !app.ly.lines.iter().any(|l| l.time > 0.0) {
+        return;
+    }
+    if let Some(by) = app.ly.tune.as_ref().and_then(|j| j.take()) {
+        (app.ly.tune, app.ly.tuned) = (None, true);
+        crate::onset::shift(&mut app.ly.lines, by);
+    } else if app.ly.tune.is_none()
+        && let Some(audio) = snap.audio.clone()
+    {
+        let lines = app.ly.lines.clone();
+        // El mismo vídeo con la misma letra ya se escuchó otro día.
+        let key = format!("{}|{}|{}", crate::audio::video(t), lines.len(), lines.iter().map(|l| l.time.max(0.0)).sum::<f64>());
+        app.ly.tune = Some(Job::run(ctx, move || {
+            #[cfg(windows)]
+            crate::win::lazy(true);
+            static KNOWN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+            type Seen = std::collections::BTreeMap<String, f64>;
+            let seen = || crate::store::load::<Seen>("letra-tiempos.json").unwrap_or_default();
+            if let Some(by) = seen().get(&key) {
+                return *by;
+            }
+            let Some(ear) = audio.hear() else { return 0.0 };
+            let by = ear.offset(&lines).unwrap_or(0.0);
+            let _g = KNOWN.lock();
+            let mut all = seen();
+            if all.len() > 3000 {
+                all.clear();
+            }
+            all.insert(key, by);
+            crate::store::save("letra-tiempos.json", &all);
+            by
+        }));
+    }
+}
+
+pub fn full(app: &mut App, ctx: &egui::Context, all: Rect, k: f32, back: (Arc<Backdrop>, Arc<Backdrop>, f32)) {
+    let Some(t) = app.cx.snap.current().cloned() else { return };
     let loading = app.ly.job.is_some() || app.ly.id != t.id;
     let old = app.cx.pal;
     // Sobre la carátula siempre va en oscuro: el texto se lee con cualquier tema.
@@ -434,14 +483,18 @@ fn left_side(app: &mut App, ui: &Ui, r: Rect, side: f32, t: &Track, k: f32) {
     let mut y = r.top() + side + 26.0;
     let (l, rr) = (c - side.max(300.0) / 2.0, c + side.max(300.0) / 2.0);
     let w = rr - l;
-    app.cx.text(p, pos2(l, y), Align2::LEFT_TOP, &t.title, F::Bold, 25.0, app.cx.pal.fg, w - 50.0);
-    if app.cx.link(ui, pos2(l, y + 34.0), &t.artists, 15.0, w - 50.0, Id::new("fp-art"), true)
+    app.cx.text(p, pos2(l, y), Align2::LEFT_TOP, &t.title, F::Bold, 25.0, app.cx.pal.fg, w - 92.0);
+    if app.cx.link(ui, pos2(l, y + 34.0), &t.artists, 15.0, w - 92.0, Id::new("fp-art"), true)
         && let Some(i) = &t.artist_id
     {
         app.cx.act(Act::Go(Route::Artist(i.clone(), t.artists.clone())));
     }
     if app.cx.heart(ui, pos2(rr - 18.0, y + 26.0), 40.0, 23.0, app.cx.favs.contains(&t.id), Id::new("fp-fav")) {
         app.cx.act(Act::Fav(t.clone()));
+    }
+    let more = app.cx.icon_btn(ui, pos2(rr - 60.0, y + 26.0), 40.0, ic::PLUS, 22.0, false, false, "Añadir a una lista o a la cola", 1.0);
+    if more.clicked() {
+        app.cx.open_menu(&more, t, None);
     }
     y += 78.0;
     let id = Id::new("fp-avance");
@@ -474,7 +527,7 @@ fn lyric_view(app: &mut App, ui: &Ui, r: Rect, synced: bool, k: f32) {
     let cx = &mut app.cx;
     let p = ui.painter().with_clip_rect(r.expand2(vec2(20.0, 0.0)).intersect(ui.clip_rect()));
     ly.layout(cx, &p, r.width() - 10.0);
-    let pos = cx.snap.pos() + cx.set.lyrics_offset;
+    let pos = cx.pos + cx.set.lyrics_offset;
     let now = cx.now;
     let act = if synced { active_line(&ly.lines, pos + LEAD) } else { -1 };
     let line = |i: i32| usize::try_from(i).ok().and_then(|i| ly.lines.get(i));

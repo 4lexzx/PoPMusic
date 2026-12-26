@@ -38,6 +38,15 @@ object PopCore {
     /** Formato de YouTube de lo guardado: "251", "140"… */
     @JvmStatic external fun format(key: String): String
 
+    /** Bytes seguidos ya guardados desde el principio de la canción. */
+    @JvmStatic external fun prefix(key: String): Long
+
+    // Oír una canción para poner su letra a tiempo: abrir, dar muestras y
+    // cerrar. [earClose] da los ms que hay que correrla (NaN: no está claro).
+    @JvmStatic external fun earOpen(rate: Int, channels: Int): Long
+    @JvmStatic external fun earPush(ear: Long, pcm: ShortArray, count: Int)
+    @JvmStatic external fun earClose(ear: Long, lines: String): Double
+
     /** Desenfoca la imagen en el sitio (ARGB, un entero por píxel). */
     @JvmStatic external fun blur(pixels: IntArray, width: Int, height: Int, radius: Int)
 

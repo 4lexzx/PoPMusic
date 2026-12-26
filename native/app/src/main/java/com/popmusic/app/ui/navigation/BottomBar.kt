@@ -211,7 +211,6 @@ private fun ExpandedBar(
 private fun NavGlass(
     shape: Shape,
     modifier: Modifier = Modifier,
-    shine: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     if (LocalLiquidGlassEnabled.current) {
@@ -219,7 +218,6 @@ private fun NavGlass(
             modifier = modifier,
             shape = shape,
             liquid = true,
-            shine = shine,
             content = content,
         )
     } else {
@@ -259,7 +257,6 @@ private fun TabGroup(
     NavGlass(
         modifier = Modifier.shadow(12.dp, PillShape),
         shape = PillShape,
-        shine = true,
     ) {
         Box(
             contentAlignment = Alignment.CenterStart,
@@ -350,7 +347,6 @@ private fun StandaloneTab(
             .size(56.dp)
             .shadow(elevation, CircleShape),
         shape = CircleShape,
-        shine = true,
     ) {
         Box(
             contentAlignment = Alignment.Center,
@@ -410,7 +406,6 @@ private fun InlineBar(
                 .size(56.dp)
                 .shadow(6.dp, CircleShape),
             shape = CircleShape,
-            shine = true,
         ) {
             Box(
                 contentAlignment = Alignment.Center,

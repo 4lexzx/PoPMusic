@@ -157,3 +157,7 @@ internal class HighlightNode(var shapeProvider: ShapeProvider, var highlight: ()
     }
   }
 }
+
+/** Solo el filo de luz, para cristales que se pintan aparte. */
+internal fun Modifier.edgeHighlight(shape: androidx.compose.ui.graphics.Shape): Modifier =
+  then(HighlightElement(shapeProvider = ShapeProvider { shape }, highlight = { Highlight.Default }))

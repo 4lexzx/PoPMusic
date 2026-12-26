@@ -19,9 +19,10 @@ enum Slot {
 struct Shared {
     jobs: Mutex<Vec<(Key, String)>>,
     cv: Condvar,
-    done: Mutex<Vec<(Key, Option<TextureHandle>)>>,
+    done: Mutex<Vec<(Key, Option<ColorImage>)>>,
 }
 pub struct Images {
+    ctx: egui::Context,
     sh: Arc<Shared>,
     slots: HashMap<Key, Slot>,
     pub now: f64,
@@ -78,23 +79,40 @@ impl Images {
                             }
                         }
                     };
-                    let tex = std::panic::catch_unwind(|| decode(&url, k.1)).ok().flatten().map(|i| {
-                        let size = [i.width() as usize, i.height() as usize];
-                        ctx.load_texture("art", ColorImage::from_rgb(size, &i), TextureOptions::LINEAR)
-                    });
+                    // Con prioridad baja, pero nunca teniendo un candado que espere el dibujo.
+                    #[cfg(windows)]
+                    crate::win::lazy(true);
+                    let tex = std::panic::catch_unwind(|| decode(&url, k.1)).ok().flatten().map(|i| ColorImage::from_rgb([i.width() as usize, i.height() as usize], &i));
+                    #[cfg(windows)]
+                    crate::win::lazy(false);
                     sh.done.lock().unwrap().push((k, tex));
                     ctx.request_repaint();
                 }
             });
         }
-        Self { sh, slots: HashMap::new(), now: 0.0, swept: 0.0, quality: 1000 }
+        Self { ctx: ctx.clone(), sh, slots: HashMap::new(), now: 0.0, swept: 0.0, quality: 1000 }
     }
 
     pub fn frame(&mut self, now: f64) {
         self.now = now;
-        for (k, t) in self.sh.done.lock().unwrap().drain(..) {
+        // Unas pocas por fotograma: subir muchas de golpe daría un tirón.
+        let done: Vec<_> = {
+            let mut g = self.sh.done.lock().unwrap();
+            let (mut n, mut px) = (0, 0);
+            while n < g.len() && px < 700_000 {
+                px += g[n].1.as_ref().map_or(0, |i| i.width() * i.height());
+                n += 1;
+            }
+            let v = g.drain(..n).collect();
+            if !g.is_empty() {
+                self.ctx.request_repaint();
+            }
+            v
+        };
+        for (k, t) in done {
             let s = match t {
-                Some(tex) => {
+                Some(img) => {
+                    let tex = self.ctx.load_texture("art", img, TextureOptions::LINEAR);
                     let [w, h] = tex.size();
                     Slot::Ready { tex, since: now, used: now, bytes: w * h * 4 }
                 }

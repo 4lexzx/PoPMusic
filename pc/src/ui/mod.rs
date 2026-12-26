@@ -643,7 +643,8 @@ impl App {
                 Event::Toast(a, b) => self.toast(&a, &b),
             }
         }
-        self.cx.snap = self.eng.snap();
+        self.cx.listen(self.eng.snap());
+        player::tend(self, &self.cx.ctx.clone());
         let mut got = vec![];
         self.plays.retain(|j| j.take().map(|v| got.push(v)).is_none());
         for v in got {
@@ -1452,10 +1453,16 @@ impl eframe::App for App {
         self.script.feed(i);
     }
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        #[cfg(feature = "prueba")]
+        let t0 = Instant::now();
         // Solo al animar seguido; un fotograma suelto no espera.
         #[cfg(windows)]
         if self.last_frame.elapsed() < Duration::from_millis(12) {
             crate::win::wait_vblank();
+        }
+        #[cfg(feature = "prueba")]
+        {
+            self.script.waited += t0.elapsed().as_secs_f32() * 1000.0;
         }
         self.last_frame = Instant::now();
         self.cx.now = ctx.input(|i| i.time);
@@ -1482,6 +1489,7 @@ impl eframe::App for App {
         self.shell(ui);
         let a = self.cx.snap.current().map(|t| t.cover_url.clone()).and_then(|u| self.cx.img.get(&u, 60.0)).map(|x| x.0);
         self.over.art(a);
+        self.cx.busy = self.full;
         self.over.declare(&ctx, &self.cx);
         for a in std::mem::take(&mut self.cx.acts) {
             self.apply(a);

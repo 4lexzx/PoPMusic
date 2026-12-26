@@ -2,8 +2,8 @@
 use crate::audio::{self, Reader};
 use jni::{
     JNIEnv,
-    objects::{JByteArray, JClass, JIntArray, JString},
-    sys::{jboolean, jfloat, jint, jlong, jstring},
+    objects::{JByteArray, JClass, JIntArray, JShortArray, JString},
+    sys::{jboolean, jdouble, jfloat, jint, jlong, jstring},
 };
 use std::{panic::catch_unwind, path::Path, time::Duration};
 
@@ -133,4 +133,40 @@ pub extern "system" fn Java_com_popmusic_app_core_PopCore_lyrics(mut env: JNIEnv
         (!l.is_empty()).then(|| serde_json::to_string(&l).ok()).flatten()
     });
     json.ok().flatten().and_then(|j| env.new_string(j).ok()).map_or(std::ptr::null_mut(), |s| s.into_raw())
+}
+
+// ---------------- letra a tiempo ----------------
+
+/// Bytes seguidos ya guardados desde el principio de la canción.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_popmusic_app_core_PopCore_prefix(mut env: JNIEnv, _: JClass, key: JString) -> jlong {
+    let key = text(&mut env, &key);
+    audio::prefix(&key) as jlong
+}
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_popmusic_app_core_PopCore_earOpen(_: JNIEnv, _: JClass, rate: jint, channels: jint) -> jlong {
+    Box::into_raw(Box::new(crate::onset::Ear::new(rate.max(8000) as u32, channels.max(1) as usize))) as jlong
+}
+/// Le da `n` muestras intercaladas de 16 bits.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_popmusic_app_core_PopCore_earPush(env: JNIEnv, _: JClass, ear: jlong, pcm: JShortArray, n: jint) {
+    let mut v = vec![0i16; n.max(0) as usize];
+    if ear != 0 && env.get_short_array_region(&pcm, 0, &mut v).is_ok() {
+        // SAFETY: lo creó `earOpen` y solo se suelta en `earClose`.
+        let ear = unsafe { &mut *(ear as *mut crate::onset::Ear) };
+        ear.push(v.into_iter().map(|x| x as f32 / 32768.0));
+    }
+}
+/// Suelta el oído y devuelve los ms que hay que correr la letra (NaN: no está
+/// claro). `lines`: `[{time, text, words, estimated}]`; vacío para solo soltarlo.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_popmusic_app_core_PopCore_earClose(mut env: JNIEnv, _: JClass, ear: jlong, lines: JString) -> jdouble {
+    let lines = text(&mut env, &lines);
+    if ear == 0 {
+        return f64::NAN;
+    }
+    // SAFETY: lo creó `earOpen` y nadie lo usa ya.
+    let ear = unsafe { Box::from_raw(ear as *mut crate::onset::Ear) };
+    let l: Vec<crate::types::LyricLine> = serde_json::from_str(&lines).unwrap_or_default();
+    catch_unwind(std::panic::AssertUnwindSafe(|| ear.offset(&l))).ok().flatten().unwrap_or(f64::NAN)
 }

@@ -24,8 +24,43 @@ pub static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
         .into()
 });
 
+/// YouTube ata cada dirección de audio a la IP que la pidió. En redes con IPv4
+/// e IPv6 hay que bajarla por la misma vía: por la otra responde 403 o, si esa
+/// vía no funciona, se queda esperando.
+pub fn family(url: &str) -> Option<ureq::config::IpFamily> {
+    use ureq::config::IpFamily::*;
+    let ip = url.split(['?', '&']).find_map(|p| p.strip_prefix("ip=")).or_else(|| url.split("/ip/").nth(1)?.split('/').next())?;
+    if ip.contains(':') || ip.contains("%3A") || ip.contains("%3a") {
+        Some(Ipv6Only)
+    } else {
+        ip.contains('.').then_some(Ipv4Only)
+    }
+}
+static ROADS: LazyLock<[ureq::Agent; 2]> = LazyLock::new(|| {
+    use ureq::config::IpFamily::*;
+    [Ipv4Only, Ipv6Only].map(|f| {
+        ureq::Agent::config_builder()
+            .timeout_connect(Some(Duration::from_secs(8)))
+            .timeout_global(Some(Duration::from_secs(25)))
+            .max_idle_connections(24)
+            .max_idle_connections_per_host(10)
+            .user_agent(UA)
+            .ip_family(f)
+            .build()
+            .into()
+    })
+});
+/// Por dónde bajar esta dirección.
+pub fn road(url: &str) -> &'static ureq::Agent {
+    match family(url) {
+        Some(ureq::config::IpFamily::Ipv4Only) => &ROADS[0],
+        Some(ureq::config::IpFamily::Ipv6Only) => &ROADS[1],
+        _ => &AGENT,
+    }
+}
+
 pub fn get_bytes(url: &str, limit: u64) -> Res<Vec<u8>> {
-    let mut r = AGENT.get(url).call().map_err(|e| e.to_string())?;
+    let mut r = road(url).get(url).call().map_err(|e| e.to_string())?;
     let mut v = vec![];
     r.body_mut().as_reader().take(limit).read_to_end(&mut v).map_err(|e| e.to_string())?;
     Ok(v)
@@ -452,7 +487,7 @@ pub fn timed(video: &str) -> Option<Vec<LyricLine>> {
         let cue = &x["cueRange"];
         let (Some(time), end) = (ms(&cue["startTimeMilliseconds"]), ms(&cue["endTimeMilliseconds"])) else { continue };
         // Sus frases se encienden un poco antes de que empiece la voz.
-        let time = if time > 0.0 { time + 250.0 } else { time };
+        let time = if time > 0.0 { time + 120.0 } else { time };
         let text = x["lyricLine"].as_str().unwrap_or("").trim().trim_matches('♪').trim().to_string();
         out.push(LyricLine { time, end, text, ..Default::default() });
     }
@@ -511,9 +546,9 @@ pub fn lyrics_for(title: &str, artists: &str, dur: f64, video: &str) -> Vec<Lyri
         let other = if dur > 0.0 { lyrics(title, artists, dur) } else { vec![] };
         (base.join().ok().flatten(), other)
     });
-    let Some(base) = base else { return other };
+    let Some(base) = base else { return repair(other) };
     if other.iter().any(|l| l.time >= 0.0 && l.words.is_some()) {
-        return fit(other, &base);
+        return repair(fit(other, &base));
     }
     estimate_words(base)
 }

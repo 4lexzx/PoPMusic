@@ -1,5 +1,6 @@
 package com.popmusic.app.ui.screens.info
 
+import androidx.activity.compose.BackHandler
 import com.popmusic.app.ui.components.swipeDown
 import com.popmusic.app.ui.components.rememberSwipeDown
 import androidx.compose.animation.AnimatedVisibility
@@ -57,8 +58,6 @@ import com.popmusic.app.domain.Song
 import com.popmusic.app.ui.components.Artwork
 import com.popmusic.app.ui.components.MusicLoader
 import com.popmusic.app.ui.components.PopIconButton
-import com.popmusic.app.ui.glass.backdrop.backdrops.LayerBackdrop
-import com.popmusic.app.ui.glass.backdrop.backdrops.layerBackdrop
 import com.popmusic.app.ui.screens.player.PlayerPaletteWash
 import com.popmusic.app.ui.theme.Ink
 import com.popmusic.app.ui.theme.Muted
@@ -73,7 +72,6 @@ import kotlinx.coroutines.CancellationException
 fun SongInfoScreen(
     song: Song?,
     onBack: () -> Unit,
-    ambientBackdrop: LayerBackdrop? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -96,13 +94,11 @@ fun SongInfoScreen(
     }
 
     val swipe = rememberSwipeDown(onClose = onBack)
+    BackHandler { swipe.leave() }
     Box(modifier = modifier.fillMaxSize().swipeDown(swipe)) {
         Box(
             Modifier
                 .fillMaxSize()
-                .then(
-                    if (ambientBackdrop != null) Modifier.layerBackdrop(ambientBackdrop) else Modifier,
-                ),
         ) {
             PlayerPaletteWash(artworkUrl = song?.thumbnailUrl)
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f)))
@@ -117,7 +113,7 @@ fun SongInfoScreen(
                     icon = Icons.Rounded.ArrowBack,
                     filled = true,
                     contentDescription = "Volver",
-                    onClick = onBack,
+                    onClick = swipe::leave,
                 )
                 Spacer(Modifier.size(6.dp))
                 Text(

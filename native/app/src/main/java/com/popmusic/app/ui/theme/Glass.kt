@@ -173,8 +173,6 @@ fun LiquidGlass(
     // Item 13 (tanda 3): la lente líquida queda SOLO para la barra de
     // navegación; el resto de superficies usan cristal normal por defecto.
     liquid: Boolean = false,
-    /** Recorre el brillo especular. Solo en superficies grandes: cuesta un redibujado por frame. */
-    shine: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val opacity = LocalGlassOpacity.current.coerceIn(0f, 1f)
@@ -191,28 +189,6 @@ fun LiquidGlass(
         LocalLiquidGlassEnabled.current &&
         LocalAppBackdrop.current != null &&
         isLiquidGlassSupported()
-    val reduceMotion = LocalReduceMotion.current
-
-    // Brillo "líquido": una franja especular muy suave que recorre el cristal y
-    // un destello fijo en la esquina superior. Es lo que da la sensación de
-    // vidrio pulido del glass de Echo Music sin coste de blur extra.
-    val animateSheen = useLiquidGlass && shine && !reduceMotion
-    val sheenProgress = if (animateSheen) {
-        val sheenTransition = rememberInfiniteTransition(label = "glassSheen")
-        val progress by sheenTransition.animateFloat(
-            initialValue = -0.35f,
-            targetValue = 1.35f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 7200, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "glassSheenProgress",
-        )
-        progress
-    } else {
-        0.28f
-    }
-
     val surfaceModifier = if (useLiquidGlass) {
         Modifier.echoLiquidGlass(
             shape = liquidShape,
@@ -290,7 +266,9 @@ fun LiquidGlass(
                 } else {
                     Modifier
                 }
-            ),
+            )
+            // Lo de dentro se mueve en su propia capa y el cristal no se rehace.
+            .graphicsLayer(),
     ) {
         if (useLiquidGlass) {
             Box(modifier = Modifier.matchParentSize()) {
@@ -324,8 +302,9 @@ fun LiquidGlass(
                 )
             }
             Canvas(modifier = Modifier.matchParentSize()) {
+                // Brillo quieto: moverlo obligaba a rehacer todo el cristal en cada fotograma.
                 val band = size.width * 0.42f
-                val startX = -band + sheenProgress * (size.width + band * 2f)
+                val startX = -band + 0.28f * (size.width + band * 2f)
                 drawRect(
                     brush = Brush.linearGradient(
                         colors = listOf(
@@ -370,7 +349,6 @@ fun GlassSurface(
     borderBrush: Brush = GlassBorderBrush,
     hazeState: HazeState? = null,
     liquid: Boolean = false,
-    shine: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     LiquidGlass(
@@ -379,7 +357,6 @@ fun GlassSurface(
         tint = tint,
         hazeState = hazeState,
         liquid = liquid,
-        shine = shine,
         content = content,
     )
 }

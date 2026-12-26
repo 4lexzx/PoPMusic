@@ -230,7 +230,6 @@ fun MiniPlayer(
                 modifier = pillModifier,
                 shape = pillShape,
                 liquid = true,
-                shine = true,
             ) {
                 pillContent()
             }

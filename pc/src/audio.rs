@@ -43,6 +43,15 @@ fn command(args: &[&str]) -> Command {
     }
     c
 }
+/// Lo que se busca por adelantado cede el paso a todo lo demás.
+fn later(c: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000 | 0x0000_4000);
+    }
+    c
+}
 pub fn ytdlp(args: &[&str]) -> Res<String> {
     let o = command(args).output().map_err(|e| e.to_string())?;
     if !o.status.success() {
@@ -263,7 +272,7 @@ pub fn resolve_many(ts: &[Track]) -> bool {
     let urls: Vec<String> = todo.iter().map(|(i, _)| format!("https://www.youtube.com/watch?v={i}")).collect();
     let mut args = vec!["-f", FORMAT, "--no-warnings", "--ignore-errors", "--no-playlist", "--socket-timeout", "10", "--print", "%(id)s|||%(url)s"];
     args.extend(urls.iter().map(String::as_str));
-    let Ok(mut child) = command(&args).stderr(std::process::Stdio::null()).spawn() else { return true };
+    let Ok(mut child) = later(&mut command(&args)).stderr(std::process::Stdio::null()).spawn() else { return true };
     let so = child.stdout.take().unwrap();
     let slot: Slot = Arc::new(Mutex::new(Some(child)));
     RES.lock().unwrap().prefetch.push(slot.clone());
@@ -339,7 +348,11 @@ fn run(target: &str, play: Option<u64>) -> Res<(String, String)> {
         "--print", "%(id)s|||%(url)s", target,
     ];
     trace(format_args!("yt-dlp {play:?} {target}"));
-    let mut child = command(&args).spawn().map_err(|e| format!("yt-dlp: {e}"))?;
+    let mut c = command(&args);
+    if play.is_none() {
+        later(&mut c);
+    }
+    let mut child = c.spawn().map_err(|e| format!("yt-dlp: {e}"))?;
     let (mut so, mut se) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
     let slot: Slot = Arc::new(Mutex::new(Some(child)));
     {
@@ -585,6 +598,13 @@ impl Output {
     }
     pub fn pos_ms(&self) -> f64 {
         self.ctl.as_ref().map(Control::pos_ms).unwrap_or(0.0)
+    }
+    pub fn listen(&self) -> Option<crate::song::Listen> {
+        self.ctl.as_ref().map(Control::listen)
+    }
+    /// Cuánto hace que se leyó esa posición.
+    pub fn age_ms(&self) -> f64 {
+        self.ctl.as_ref().map(Control::age_ms).unwrap_or(0.0)
     }
     pub fn seek(&mut self, ms: f64) {
         if let Some(c) = &self.ctl {

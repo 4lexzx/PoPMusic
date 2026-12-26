@@ -1,5 +1,8 @@
 package com.popmusic.app.player
 
+import java.util.concurrent.ConcurrentHashMap
+import androidx.media3.datasource.HttpDataSource
+import android.os.SystemClock
 import android.net.Uri
 import androidx.media3.common.C
 import androidx.media3.datasource.BaseDataSource
@@ -39,6 +42,16 @@ class SongDataSource(
         id = songId(dataSpec.uri) ?: return delegateTo(dataSpec)
         localFile(id)?.let { return delegateTo(dataSpec.withUri(Uri.fromFile(it))) }
 
+        // Con esta canción el motor no pudo: se baja como lo hace Android.
+        if ((plain[id] ?: 0L) > SystemClock.elapsedRealtime()) {
+            return try {
+                delegateTo(dataSpec.withUri(Uri.parse(address())))
+            } catch (e: HttpDataSource.InvalidResponseCodeException) {
+                urls.invalidate(id)
+                throw e
+            }
+        }
+
         transferInitializing(dataSpec)
         given = 0
         handle = PopCore.open(urls.key(id), dataSpec.position)
@@ -72,7 +85,7 @@ class SongDataSource(
             if (Thread.interrupted()) throw InterruptedIOException()
             when (val answer = ask()) {
                 PopCore.WAIT -> Unit
-                PopCore.FAILED -> throw IOException("Se perdió la conexión")
+                PopCore.FAILED -> giveUp("No llega el audio de YouTube")
                 PopCore.NEED_URL -> giveUrl()
                 else -> return answer
             }
@@ -82,15 +95,24 @@ class SongDataSource(
     private fun giveUrl() {
         // Si ya se le dio una y la vuelve a pedir, es que caducó.
         if (given > 0) urls.invalidate(id)
-        if (given++ > 2) throw IOException("YouTube no entrega el audio")
-        try {
-            val url = urls.get(id) ?: run {
+        if (given++ > 2) giveUp("YouTube no entrega el audio")
+        PopCore.setUrl(handle, address())
+    }
+
+    /** El próximo intento con esta canción va por el otro camino. */
+    private fun giveUp(why: String): Nothing {
+        plain[id] = SystemClock.elapsedRealtime() + PLAIN_MS
+        throw IOException(why)
+    }
+
+    private fun address(): String {
+        return try {
+            urls.get(id) ?: run {
                 // Al pasar varias seguidas solo se busca la última: las demás
                 // se cancelan durante esta pausa.
                 if (!urls.isLoading(id)) Thread.sleep(SKIP_SETTLE_MS)
                 runBlocking { urls.url(id, forPlayer = true) }
             }
-            PopCore.setUrl(handle, url)
         } catch (e: InterruptedException) {
             throw InterruptedIOException()
         }
@@ -129,6 +151,10 @@ class SongDataSource(
 
     companion object {
         private const val SKIP_SETTLE_MS = 120L
+        private const val PLAIN_MS = 10L * 60_000L
+
+        /** Canciones que se bajan sin el motor, y hasta cuándo. */
+        private val plain = ConcurrentHashMap<String, Long>()
 
         /** Id del vídeo si la dirección es la de una canción de YouTube. */
         fun songId(uri: Uri): String? =

@@ -98,21 +98,24 @@ class LyricsViewModel(application: Application) : AndroidViewModel(application) 
                 error = it.message ?: "No se pudieron cargar las letras"
             }.getOrNull()
 
+            if (lyrics == null && error == null) {
+                error = "No encontramos la letra de esta canción"
+            }
+            // La letra no espera al álbum.
+            isLoading = false
+            lyrics?.let { loaded ->
+                canTranslate = !looksSpanish(loaded)
+                if (translationEnabled && canTranslate) runTranslation()
+                launch {
+                    repository.tune(songId, title, artist, durationMs, loaded) { retry -> app.songAudio(songId, retry) }
+                        ?.let { lyrics = it }
+                }
+            }
+
             albumDisplay = validAlbum(lyrics?.albumName, title, artist)
                 ?: runCatching { albumRepository.albumFor(title, artist) }
                     .getOrNull()
                     ?.takeIf { it.isNotBlank() }
-
-            if (lyrics == null && error == null) {
-                error = "No encontramos la letra de esta canción"
-            }
-            isLoading = false
-            lyrics?.let { loaded ->
-                canTranslate = !looksSpanish(loaded)
-                if (translationEnabled && canTranslate) {
-                    runTranslation()
-                }
-            }
         }
 
         fetchArtistInfo(artist)

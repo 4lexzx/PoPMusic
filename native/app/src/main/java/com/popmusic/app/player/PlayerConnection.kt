@@ -331,7 +331,7 @@ class PlayerConnection(private val context: Context) {
     private fun PlaybackException.reason(): String =
         generateSequence(cause) { it.cause }.take(6)
             .mapNotNull { it.message }
-            .firstOrNull { it.startsWith("Esta canción") || it.startsWith("YouTube está") }
+            .firstOrNull { it.startsWith("Esta canción") || it.startsWith("YouTube") || it.startsWith("No llega") }
             ?: "No se pudo reproducir esta canción"
 
     private fun maybeRequestMore(player: Player) {

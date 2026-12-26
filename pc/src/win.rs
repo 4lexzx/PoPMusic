@@ -61,6 +61,18 @@ impl Media {
     }
 }
 
+/// La app va por delante de lo que haya en segundo plano: ni la música ni las
+/// animaciones se cortan aunque el equipo esté ocupado.
+pub fn boost() {
+    use windows_sys::Win32::System::Threading::{ABOVE_NORMAL_PRIORITY_CLASS, GetCurrentProcess, SetPriorityClass};
+    unsafe { SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS) };
+}
+/// Este hilo hace trabajo que puede esperar: no le quita sitio al dibujo.
+pub fn lazy(on: bool) {
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST, THREAD_PRIORITY_NORMAL};
+    unsafe { SetThreadPriority(GetCurrentThread(), if on { THREAD_PRIORITY_LOWEST } else { THREAD_PRIORITY_NORMAL }) };
+}
+
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
@@ -81,8 +93,19 @@ pub fn single(title: &str) -> bool {
 }
 
 /// Quita la píldora de Alt+Tab y de la barra de tareas: la app es una sola ventana.
-pub fn accessory(title: &str) -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GWL_EXSTYLE, GetWindowLongPtrW, IsWindowVisible, SW_SHOWNOACTIVATE, SetWindowLongPtrW, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW};
+/// `show = false` la deja abierta pero tapada por Windows: así se pinta antes de
+/// verse y no asoma el fondo blanco de una ventana recién creada.
+pub fn accessory(title: &str, show: bool) -> bool {
+    use windows_sys::Win32::{
+        Graphics::{
+            Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute},
+            Gdi::{CreateRectRgn, SetWindowRgn},
+        },
+        UI::WindowsAndMessaging::{
+            GWL_EXSTYLE, GWL_STYLE, GetWindowLongPtrW, IsWindowVisible, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_EX_WINDOWEDGE,
+            WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+        },
+    };
     unsafe {
         let h = FindWindowW(std::ptr::null(), wide(title).as_ptr());
         let mut pid = 0;
@@ -90,8 +113,19 @@ pub fn accessory(title: &str) -> bool {
         if h.is_null() || pid != std::process::id() {
             return false;
         }
+        let cloak = !show as i32;
+        DwmSetWindowAttribute(h, DWMWA_CLOAK as u32, &cloak as *const i32 as *const _, 4);
+        // Sin marco de Windows: su sombra dibujaba un rectángulo alrededor.
+        let style = GetWindowLongPtrW(h, GWL_STYLE);
+        let bare = (style & !((WS_CAPTION | WS_THICKFRAME | WS_SYSMENU) as isize)) | WS_POPUP as isize;
+        if style != bare {
+            SetWindowLongPtrW(h, GWL_STYLE, bare);
+            SetWindowPos(h, std::ptr::null_mut(), 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
+            // La primera fila no es nuestra (Windows la pinta de blanco): fuera.
+            SetWindowRgn(h, CreateRectRgn(0, 1, 10_000, 10_000), 1);
+        }
         let old = GetWindowLongPtrW(h, GWL_EXSTYLE);
-        let new = (old | WS_EX_TOOLWINDOW as isize) & !(WS_EX_APPWINDOW as isize);
+        let new = (old | WS_EX_TOOLWINDOW as isize) & !((WS_EX_APPWINDOW | WS_EX_WINDOWEDGE) as isize);
         if old != new {
             // Windows solo lo tiene en cuenta si la ventana se vuelve a mostrar.
             let seen = IsWindowVisible(h) != 0;

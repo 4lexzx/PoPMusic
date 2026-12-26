@@ -9,14 +9,24 @@ pub struct Script {
     i: usize,
     wait: f64,
     queue: Vec<Event>,
-    frames: (u32, f32, Option<std::time::Instant>),
+    /// Lo mismo para la píldora.
+    small: Vec<Event>,
+    /// Milisegundos entre fotogramas y de trabajo propio (sin la espera de pantalla).
+    frames: Vec<(f32, f32)>,
+    last: Option<std::time::Instant>,
+    pub waited: f32,
+    waited_before: f32,
     shot: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 impl Script {
     pub fn frame(&mut self, cpu: Option<f32>) {
-        self.frames.0 += 1;
-        self.frames.1 += cpu.unwrap_or(0.0);
-        self.frames.2.get_or_insert_with(std::time::Instant::now);
+        let now = std::time::Instant::now();
+        if let Some(t) = self.last {
+            let work = cpu.unwrap_or(0.0) * 1000.0 - self.waited_before;
+            self.frames.push(((now - t).as_secs_f32() * 1000.0, work.max(0.0)));
+        }
+        self.last = Some(now);
+        self.waited_before = std::mem::take(&mut self.waited);
     }
     pub fn load() -> Self {
         let s = std::env::var("POPMUSIC_GUION").unwrap_or_default();
@@ -26,6 +36,9 @@ impl Script {
     pub fn feed(&mut self, i: &mut egui::RawInput) {
         // La píldora también pasa por aquí: los pasos son solo para la principal.
         if i.viewport_id != egui::ViewportId::ROOT {
+            if !self.small.is_empty() {
+                i.events.push(self.small.remove(0));
+            }
             return;
         }
         if !self.steps.is_empty() {
@@ -68,6 +81,12 @@ impl App {
                     done.store(true, std::sync::atomic::Ordering::Relaxed);
                 })));
             }
+            "toca" => {
+                let pos = pos2(n(1), n(2));
+                let b = |pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+                self.script.small.extend([Event::PointerMoved(pos), Event::PointerMoved(pos), b(true), b(false)]);
+                ctx.request_repaint_of(super::overlay::id());
+            }
             "mover" => q.push(Event::PointerMoved(pos2(n(1), n(2)))),
             c @ ("clic" | "derecho" | "doble") => {
                 let (p, b) = (pos2(n(1), n(2)), if c == "derecho" { PointerButton::Secondary } else { PointerButton::Primary });
@@ -109,9 +128,18 @@ impl App {
                 println!("[{:.2}] ruta {:?} | {:?} suena={} carga={} pos={:.1}/{:.1} cola={}/{} | secciones {} | letra {} | mezcla={} repite={:?}", self.cx.now, self.route(), t, v.playing, v.loading, v.pos() / 1000.0, v.dur / 1000.0, v.index + 1, v.tracks.len(), self.feed.sections.len(), self.ly.lines.len(), v.shuffle, v.repeat);
             }
             "ritmo" => {
-                let (n, c, t) = std::mem::take(&mut self.script.frames);
-                if let Some(t) = t {
-                    println!("{} fps, {:.2} ms de CPU por fotograma", (n as f32 / t.elapsed().as_secs_f32()) as u32, c / n as f32 * 1000.0);
+                let v = std::mem::take(&mut self.script.frames);
+                if !v.is_empty() {
+                    let n = v.len() as f32;
+                    let (mut gap, mut work): (Vec<f32>, Vec<f32>) = v.into_iter().unzip();
+                    gap.sort_by(f32::total_cmp);
+                    work.sort_by(f32::total_cmp);
+                    let at = |v: &[f32], p: f32| v[((v.len() - 1) as f32 * p) as usize];
+                    let slow = gap.iter().filter(|g| **g > 20.0).count();
+                    println!(
+                        "{:<14} {:>4.0} fps | entre fotogramas p50 {:.1} p99 {:.1} peor {:.0} ms, {slow} tirones | trabajo p50 {:.1} p99 {:.1} peor {:.0} ms",
+                        s.get(1).map_or("", |x| x), n * 1000.0 / gap.iter().sum::<f32>(), at(&gap, 0.5), at(&gap, 0.99), at(&gap, 1.0), at(&work, 0.5), at(&work, 0.99), at(&work, 1.0)
+                    );
                 }
             }
             "cierra" => ctx.send_viewport_cmd(ViewportCommand::Close),

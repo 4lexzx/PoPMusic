@@ -4,6 +4,8 @@
  */
 package com.popmusic.app.ui.glass
 
+import com.popmusic.app.ui.glass.backdrop.highlight.edgeHighlight
+import androidx.compose.runtime.remember
 import android.os.Build
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.material3.MaterialTheme
@@ -60,33 +62,45 @@ fun Modifier.echoLiquidGlass(
         Color(0xFF101014)
     }
 
-    return drawBackdrop(
-        backdrop = backdrop,
-        shape = { shape },
-        effects = {
-            colorControls(saturation = saturation)
-            if (blurPx > 0f) blur(blurPx)
-            if (
-                applyEdgeEffects &&
-                applyLens &&
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                (lensHeightPx > 0f || lensAmountPx > 0f)
-            ) {
-                lens(
-                    refractionHeight = lensHeightPx,
-                    refractionAmount = lensAmountPx,
-                    depthEffect = true,
-                    chromaticAberration = true,
-                )
-            }
-        },
-        highlight = if (applyEdgeEffects) ({ Highlight.Default }) else null,
-        shadow = if (applyShadow) ({ Shadow.Default }) else null,
-        onDrawSurface = {
-            if (surfaceOpacity > 0f) {
-                drawRect(color = surfaceTint.copy(alpha = surfaceOpacity), size = size)
-            }
-        },
-        backdropScale = resolutionScale,
-    )
+    if (backdrop is GlassStrip && backdrop.lens && applyLens && applyEdgeEffects) {
+        val edge = remember(shape) { Modifier.edgeHighlight(shape) }
+        return then(edge).stripGlass(backdrop, surfaceTint.copy(alpha = surfaceOpacity))
+    }
+
+    // El mismo modificador mientras nada cambie: así no se rehacen los efectos.
+    val glass = remember(backdrop, shape, blurPx, lensHeightPx, lensAmountPx, saturation, surfaceTint, surfaceOpacity, applyEdgeEffects, applyLens, applyShadow) {
+        Modifier.drawBackdrop(
+            backdrop = backdrop,
+            shape = { shape },
+            effects = {
+                // La franja compartida ya viene desenfocada y con su color.
+                if (backdrop !is GlassStrip) {
+                    colorControls(saturation = saturation)
+                    if (blurPx > 0f) blur(blurPx)
+                }
+                if (
+                    applyEdgeEffects &&
+                    applyLens &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    (lensHeightPx > 0f || lensAmountPx > 0f)
+                ) {
+                    lens(
+                        refractionHeight = lensHeightPx,
+                        refractionAmount = lensAmountPx,
+                        depthEffect = true,
+                        chromaticAberration = true,
+                    )
+                }
+            },
+            highlight = if (applyEdgeEffects) ({ Highlight.Default }) else null,
+            shadow = if (applyShadow) ({ Shadow.Default }) else null,
+            onDrawSurface = {
+                if (surfaceOpacity > 0f) {
+                    drawRect(color = surfaceTint.copy(alpha = surfaceOpacity), size = size)
+                }
+            },
+            backdropScale = resolutionScale,
+        )
+    }
+    return then(glass)
 }

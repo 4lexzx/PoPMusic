@@ -1,5 +1,6 @@
 package com.popmusic.app.ui.screens.lyrics
 
+import androidx.activity.compose.BackHandler
 import com.popmusic.app.ui.components.swipeDownHandle
 import com.popmusic.app.ui.components.swipeDownSurface
 import com.popmusic.app.ui.components.rememberSwipeDown
@@ -91,8 +92,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.popmusic.app.domain.indexAt
 import com.popmusic.app.domain.LyricLine
 import com.popmusic.app.ui.components.MusicLoader
-import com.popmusic.app.ui.glass.backdrop.backdrops.LayerBackdrop
-import com.popmusic.app.ui.glass.backdrop.backdrops.layerBackdrop
 import com.popmusic.app.ui.theme.Faint
 import com.popmusic.app.ui.theme.Ink
 import com.popmusic.app.ui.theme.LiquidGlass
@@ -118,7 +117,6 @@ fun LyricsScreen(
     isPlaying: Boolean,
     positionProvider: () -> Long,
     onBack: () -> Unit,
-    ambientBackdrop: LayerBackdrop? = null,
     lyricsStyle: String = "clasico",
     onLyricsStyleChange: (String) -> Unit = {},
     lyricsEffect: String = LyricEffect.KARAOKE.key,
@@ -138,14 +136,15 @@ fun LyricsScreen(
     val lines = lyrics?.lines.orEmpty()
     val plainText = lyrics?.plainText
     val offsetMs = viewModel.offsetMs
-    val smoothPosition = rememberPlaybackPositionMs(positionProvider)
+    val smoothPosition = rememberLyricClock(positionProvider)
     val lyricPosition = remember(smoothPosition, offsetMs) {
         derivedStateOf { (smoothPosition.value - offsetMs).coerceAtLeast(0L) }
     }
     val currentIndex by remember(lines, lyricPosition) {
         derivedStateOf {
             val position = lyricPosition.value
-            lines.indexAt(position)
+            // La frase sube un poco antes de que empiece la voz.
+            lines.indexAt(position + LINE_LEAD_MS)
         }
     }
     // Cada canción empieza arriba, no donde iba la anterior.
@@ -188,11 +187,11 @@ fun LyricsScreen(
     }
 
     val swipe = rememberSwipeDown(onClose = onBack)
+    BackHandler { swipe.leave() }
     Box(modifier = modifier.fillMaxSize().swipeDownSurface(swipe)) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (ambientBackdrop != null) Modifier.layerBackdrop(ambientBackdrop) else Modifier),
         ) {
             PlayerPaletteWash(artworkUrl = artworkUrl, motion = ambientMotion)
             // Un velo para que la letra destaque sobre cualquier carátula.
@@ -257,7 +256,7 @@ fun LyricsScreen(
                 GlassButton(
                     icon = Icons.Rounded.KeyboardArrowDown,
                     contentDescription = "Cerrar letra",
-                    onClick = onBack,
+                    onClick = swipe::leave,
                     size = 38.dp,
                     iconSize = 24.dp,
                 )
@@ -371,6 +370,8 @@ fun LyricsScreen(
         }
     }
 }
+
+private const val LINE_LEAD_MS = 160L
 
 /** Lo que se está eligiendo encima de los controles. */
 private enum class Picker { NONE, EFFECT, STYLE }
@@ -576,26 +577,8 @@ private fun lyricsTypography(style: String): TextStyle = when (style) {
     else -> MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.SemiBold)
 }
 
-@Composable
-private fun rememberPlaybackPositionMs(currentPositionMs: () -> Long): State<Long> {
-    val smooth = remember { mutableLongStateOf(currentPositionMs()) }
-    val currentPosition by rememberUpdatedState(currentPositionMs)
-
-    LaunchedEffect(Unit) {
-        while (true) {
-            withFrameNanos {
-                val value = currentPosition().coerceAtLeast(0L)
-                if (smooth.longValue != value) smooth.longValue = value
-            }
-        }
-    }
-
-    return smooth
-}
-
 /**
- * Centra la línea [index] en el viewport con un spring muy lento
- * (`StiffnessVeryLow`), igual que `performSmoothPageScroll` de Echo.
+ * Centra la línea [index] en el viewport con un muelle suave.
  * Con [center] = false la línea queda anclada arriba del todo (modo
  * compacto del panel dentro del reproductor, tal como hace Echo).
  */
@@ -621,7 +604,7 @@ internal suspend fun LazyListState.centerOn(index: Int, center: Boolean = true) 
             value = offset.toFloat(),
             animationSpec = spring(
                 dampingRatio = Spring.DampingRatioNoBouncy,
-                stiffness = Spring.StiffnessVeryLow,
+                stiffness = 110f,
             ),
         )
     }

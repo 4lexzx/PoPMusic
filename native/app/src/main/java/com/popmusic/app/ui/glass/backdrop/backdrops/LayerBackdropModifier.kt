@@ -73,14 +73,13 @@ private class LayerBackdropNode(var backdrop: LayerBackdrop) :
       drawLayer(backdrop.graphicsLayer)
       return
     }
-    drawContent()
-    if (!backdrop.cacheContent || recordedSize != size || recordedVersion != version) {
-      recordLayer(this@LayerBackdropNode, backdrop.graphicsLayer, size) {
-        backdrop.onDraw(this@draw)
-      }
-      recordedSize = size
-      recordedVersion = version
+    // Se graba una vez y se dibuja lo grabado: no se pinta el contenido dos veces.
+    recordLayer(this@LayerBackdropNode, backdrop.graphicsLayer, size) {
+      backdrop.onDraw(this@draw)
     }
+    drawLayer(backdrop.graphicsLayer)
+    recordedSize = size
+    recordedVersion = version
   }
 
   fun invalidateRecord() {

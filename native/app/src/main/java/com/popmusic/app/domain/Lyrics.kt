@@ -16,6 +16,10 @@ data class Lyrics(
     val plainText: String? = null,
     val albumName: String? = null,
     val artistName: String? = null,
+    /** Los tiempos por palabra están medidos, no repartidos. */
+    val exactWords: Boolean = false,
+    /** Ya se comprobó escuchando la canción. */
+    val tuned: Boolean = false,
 )
 
 /** Índice de la línea que toca en [position], o -1 antes de la primera. */

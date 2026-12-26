@@ -1,5 +1,10 @@
 package com.popmusic.app
 
+import com.popmusic.app.ui.theme.rememberHot
+import com.popmusic.app.ui.theme.GlassBlurRadius
+import com.popmusic.app.ui.glass.rememberGlassStrip
+import androidx.compose.runtime.withFrameNanos
+import androidx.navigation.NavBackStackEntry
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.EnterTransition
@@ -56,6 +61,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -222,7 +228,8 @@ fun PopMusicApp() {
     var addToPlaylistSong by remember { mutableStateOf<Song?>(null) }
     var showAddToQueue by remember { mutableStateOf(false) }
     var navInline by remember { mutableStateOf(false) }
-    val supportsLiquidGlass = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    // Copiar lo que hay detrás cuesta: solo cuando el cristal está encendido.
+    val glassOn = backgroundSettings.liquidGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val appBackdrop = rememberLayerBackdrop(
         cacheContent = backgroundSettings.mode == BackgroundMode.PRESET,
     ) { drawContent() }
@@ -231,24 +238,14 @@ fun PopMusicApp() {
     // Arranca el motor de sincronización tras el primer frame (no afecta al arranque).
     LaunchedEffect(Unit) { app.musicSync }
 
-    // Fuentes adicionales de backdrop: ambiente del reproductor y contenido real
-    // de Biblioteca (para que los cristales desenfocuen lo que hay de verdad detrás).
-    val playerBackdrop = rememberLayerBackdrop { drawContent() }
-    val libraryBackdrop = rememberLayerBackdrop { drawContent() }
     // Captura del contenido de navegación (listas reales). SOLO la consume la
     // capa superpuesta (mini + barra): los cristales dentro del NavHost NO
     // pueden consumir esta captura o el árbol de render entra en ciclo.
     val navContentBackdrop = rememberLayerBackdrop { drawContent() }
-    val overlayBackdrop = rememberCombinedBackdrop(appBackdrop, navContentBackdrop)
-    val surfaceBackdrop = when {
-        currentRoute == Routes.NOW_PLAYING ||
-            currentRoute == Routes.MUSIC_FLOW ||
-            currentRoute == Routes.LYRICS ||
-            currentRoute == Routes.SONG_INFO -> rememberCombinedBackdrop(appBackdrop, playerBackdrop)
-        currentRoute == Routes.LIBRARY -> rememberCombinedBackdrop(appBackdrop, libraryBackdrop)
-        else -> rememberCombinedBackdrop(appBackdrop)
-    }
-
+    val everything = rememberCombinedBackdrop(appBackdrop, navContentBackdrop)
+    // Muy caliente, el cristal refleja solo el fondo: así no se rehace al bajar listas.
+    val hot by rememberHot()
+    val overlayBackdrop = if (hot) appBackdrop else everything
     var scrollAccumulator by remember { mutableFloatStateOf(0f) }
 
     val navScrollConnection = remember {
@@ -282,23 +279,25 @@ fun PopMusicApp() {
         }
     }
 
-    // Ítem 1: fotograma de la pantalla que había ANTES de abrir el
-    // reproductor (PixelCopy al navegar). Se dibuja detrás del Scaffold
-    // para que, al arrastrar hacia abajo o cerrar el reproductor, se vea
-    // el inicio al instante en vez de un fondo oscuro.
-    var playerBehind by remember { mutableStateOf<Bitmap?>(null) }
+    // Lo que había en pantalla al abrir el reproductor, la letra o la ficha: se
+    // ve debajo al bajarlos con el dedo, porque la pantalla de atrás no existe
+    // hasta que terminan de cerrarse.
+    val behind = remember { mutableStateMapOf<String, Bitmap>() }
+    /** De cuál se está viendo la foto. */
+    var over by remember { mutableStateOf<String?>(null) }
 
-    fun capturePlayerBehind() {
+    /** Fotografía lo que se ve y luego sigue con [open]. */
+    fun openOver(route: String) {
+        fun open() = navController.navigate(route) { launchSingleTop = true }
+        if (currentRoute == route) return
         var ctx: android.content.Context = context
         while (ctx is ContextWrapper && ctx !is Activity) {
             ctx = ctx.baseContext
         }
-        val activity = ctx as? Activity ?: return
-        val window = activity.window ?: return
-        val decor = window.decorView
-        val w = decor.width
-        val h = decor.height
-        if (w <= 0 || h <= 0) return
+        val window = (ctx as? Activity)?.window
+        val w = window?.decorView?.width ?: 0
+        val h = window?.decorView?.height ?: 0
+        if (window == null || w <= 0 || h <= 0) return open()
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         try {
             PixelCopy.request(
@@ -306,39 +305,38 @@ fun PopMusicApp() {
                 bmp,
                 { result ->
                     if (result == PixelCopy.SUCCESS) {
-                        playerBehind = bmp
-                    } else {
-                        bmp.recycle()
+                        behind[route] = bmp
+                        over = route
                     }
+                    open()
                 },
                 Handler(Looper.getMainLooper()),
             )
-        } catch (e: RuntimeException) {
-            bmp.recycle()
+        } catch (_: RuntimeException) {
+            open()
         }
     }
 
-    fun openPlayer() {
-        capturePlayerBehind()
-        navController.navigate(Routes.NOW_PLAYING) {
-            launchSingleTop = true
-        }
-    }
+    fun openPlayer() = openOver(Routes.NOW_PLAYING)
 
-    // El fotograma de la pantalla anterior solo debe verse mientras el
-    // reproductor está encima (cierre instantáneo). En Letras/Información
-    // se descarta de inmediato: sus fondos de glass son semitransparentes
-    // y el fotograma de Inicio se filtraría por detrás (bug de pantallas
-    // transparentes). Al volver a una pantalla normal se conserva 700 ms
-    // para cubrir la transición de cierre (~300 ms).
+    // Al cerrar, la pantalla de atrás tarda un fotograma largo en montarse: la
+    // foto aguanta justo hasta entonces. Más tiempo se mezclaría con ella.
     LaunchedEffect(currentRoute) {
+        val before = over
+        val after = currentRoute?.takeIf { it in behind }
+        if (after == null && before != null) repeat(4) { withFrameNanos { } }
+        over = after
         when (currentRoute) {
-            // Se conserva (sin dibujarse) para cuando se vuelva al reproductor.
-            Routes.LYRICS, Routes.SONG_INFO, Routes.NOW_PLAYING -> Unit
-            else -> {
-                delay(700)
-                playerBehind = null
+            Routes.LYRICS, Routes.SONG_INFO -> Unit
+            Routes.NOW_PLAYING -> {
+                if (before == Routes.LYRICS || before == Routes.SONG_INFO) {
+                    over = before
+                    repeat(4) { withFrameNanos { } }
+                    over = after
+                }
+                behind.keys.retainAll(setOf(Routes.NOW_PLAYING))
             }
+            else -> behind.clear()
         }
     }
 
@@ -402,7 +400,6 @@ fun PopMusicApp() {
         LocalGlassOpacity provides backgroundSettings.glassOpacity,
         LocalLiquidGlassEnabled provides backgroundSettings.liquidGlass,
         LocalReduceMotion provides reduceMotion,
-        LocalAppBackdrop provides surfaceBackdrop,
         // Ítem 6: el FAB de Biblioteca baja junto con la barra colapsada.
         LocalNavCollapsed provides navInline,
     ) {
@@ -415,7 +412,7 @@ fun PopMusicApp() {
                 modifier = Modifier
                     .fillMaxSize()
                     .then(
-                        if (supportsLiquidGlass) {
+                        if (glassOn) {
                             Modifier.layerBackdrop(appBackdrop)
                         } else {
                             Modifier
@@ -425,21 +422,16 @@ fun PopMusicApp() {
                 AppBackground(
                     settings = backgroundSettings,
                     modifier = Modifier.fillMaxSize(),
-                    running = currentRoute !in setOf(Routes.NOW_PLAYING, Routes.LYRICS, Routes.SONG_INFO),
+                    running = !hot && currentRoute !in setOf(Routes.NOW_PLAYING, Routes.LYRICS, Routes.SONG_INFO),
                 )
-                // Fotograma de la pantalla anterior: queda entre el
-                // fondo y el Scaffold, de modo que se ve mientras el
-                // reproductor baja (arrastre o transición de cierre).
-                playerBehind?.takeIf {
-                    currentRoute != Routes.LYRICS && currentRoute != Routes.SONG_INFO
-                }?.let { bmp ->
-                    Image(
-                        bitmap = bmp.asImageBitmap(),
-                        contentDescription = null,
-                        contentScale = ContentScale.FillBounds,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
+            }
+            behind[over]?.let { bmp ->
+                Image(
+                    bitmap = remember(bmp) { bmp.asImageBitmap() },
+                    contentDescription = null,
+                    contentScale = ContentScale.FillBounds,
+                    modifier = Modifier.fillMaxSize(),
+                )
             }
 
             Scaffold(
@@ -455,61 +447,38 @@ fun PopMusicApp() {
                             .padding(innerPadding)
                             .nestedScroll(navScrollConnection)
                             .then(
-                                if (supportsLiquidGlass) {
+                                if (glassOn && !hot) {
                                     Modifier.layerBackdrop(navContentBackdrop)
                                 } else {
                                     Modifier
                                 },
                             ),
+                        // La que sale se va antes de que aparezca la nueva: los
+                        // fondos son transparentes y juntas se leían encimadas.
                         enterTransition = {
-                            if (reduceMotion) {
-                                fadeIn(tween(150))
-                            } else {
-                                // Empuja hacia adelante: entra desde abajo
-                                // con desvanecimiento; el que sale se va hacia
-                                // arriba (dirección coherente al volver).
-                                fadeIn(tween(260)) +
-                                    slideInVertically(tween(340, easing = EmphasizedEasing)) {
-                                        it / 12
-                                    }
+                            when {
+                                reduceMotion -> fadeIn(tween(120))
+                                initialState.isTab() && targetState.isTab() -> fadeIn(tween(130, delayMillis = 45))
+                                else -> fadeIn(tween(170, delayMillis = 55)) +
+                                    slideInVertically(tween(260, easing = EmphasizedEasing)) { it / 18 }
                             }
                         },
                         exitTransition = {
-                            if (reduceMotion) {
-                                fadeOut(tween(120))
-                            } else if (targetState.destination.route == Routes.NOW_PLAYING) {
-                                // Quieta debajo mientras el reproductor sube.
-                                ExitTransition.KeepUntilTransitionsFinished
+                            if (targetState.destination.route in OverRoutes) {
+                                ExitTransition.None
                             } else {
-                                fadeOut(tween(180)) +
-                                    slideOutVertically(tween(280, easing = EmphasizedEasing)) {
-                                        -it / 28
-                                    }
+                                fadeOut(tween(60))
                             }
                         },
                         popEnterTransition = {
-                            if (reduceMotion) {
-                                fadeIn(tween(150))
-                            } else if (initialState.destination.route == Routes.NOW_PLAYING) {
-                                // Ya está ahí: el reproductor se retira por encima.
+                            // Ya está ahí: el reproductor se retira por encima.
+                            if (initialState.destination.route in OverRoutes) {
                                 EnterTransition.None
                             } else {
-                                fadeIn(tween(260)) +
-                                    slideInVertically(tween(340, easing = EmphasizedEasing)) {
-                                        -it / 28
-                                    }
+                                fadeIn(tween(130, delayMillis = 45))
                             }
                         },
-                        popExitTransition = {
-                            if (reduceMotion) {
-                                fadeOut(tween(120))
-                            } else {
-                                fadeOut(tween(200)) +
-                                    slideOutVertically(tween(300, easing = EmphasizedEasing)) {
-                                        it / 12
-                                    }
-                            }
-                        },
+                        popExitTransition = { fadeOut(tween(60)) },
                     ) {
                         composable(Routes.HOME) {
                             HomeScreen(
@@ -621,7 +590,6 @@ fun PopMusicApp() {
                                 onOpenParty = { navController.navigate(Routes.PARTY) },
                                 onOpenAccount = { navController.navigate(Routes.ACCOUNT) },
                                 onOpenSettings = { navController.navigate(Routes.SETTINGS) },
-                                contentBackdrop = libraryBackdrop,
                                 miniVisible = playerState.mediaId.isNotBlank(),
                             )
                         }
@@ -640,16 +608,11 @@ fun PopMusicApp() {
                         }
                         composable(
                             route = Routes.NOW_PLAYING,
-                            enterTransition = {
-                                slideInVertically(
-                                    spring(dampingRatio = 0.92f, stiffness = 260f),
-                                ) { it }
-                            },
-                            exitTransition = { fadeOut(tween(160)) },
-                            popEnterTransition = { fadeIn(tween(200)) },
-                            popExitTransition = {
-                                slideOutVertically(tween(340, easing = EmphasizedAccelerate)) { it }
-                            },
+                            // Sube y baja por su cuenta (SwipeDownState) sobre la foto.
+                            enterTransition = { EnterTransition.None },
+                            exitTransition = { ExitTransition.None },
+                            popEnterTransition = { EnterTransition.None },
+                            popExitTransition = { ExitTransition.None },
                         ) {
                             NowPlayingScreen(
                                 state = playerState,
@@ -664,12 +627,12 @@ fun PopMusicApp() {
                                 onSeek = { playerViewModel.seekTo(it) },
                                 onToggleShuffle = { playerViewModel.setShuffle(!playerState.shuffle) },
                                 onCycleRepeat = { cycleRepeatMode() },
-                                onOpenLyrics = { navController.navigate(Routes.LYRICS) },
+                                onOpenLyrics = { openOver(Routes.LYRICS) },
                                 onAddToPlaylist = {
                                     addToPlaylistSong = currentSong
                                     showAddToPlaylist = true
                                 },
-                                onOpenInfo = { navController.navigate(Routes.SONG_INFO) },
+                                onOpenInfo = { openOver(Routes.SONG_INFO) },
                                 sleepAtMs = playbackSettings.sleepAtEpochMs,
                                 onSetSleepMinutes = { minutes ->
                                     app.preferences.updatePlayback {
@@ -762,7 +725,6 @@ fun PopMusicApp() {
                                     }
                                 },
                                 positionProvider = playerViewModel::currentPositionMs,
-                                ambientBackdrop = playerBackdrop,
                             )
                         }
                         composable(Routes.MUSIC_FLOW) {
@@ -777,8 +739,8 @@ fun PopMusicApp() {
                                 },
                                 onTogglePlayPause = { playerViewModel.togglePlayPause() },
                                 onOpenPlayer = { openPlayer() },
-                                onOpenLyrics = { navController.navigate(Routes.LYRICS) },
-                                onOpenInfo = { navController.navigate(Routes.SONG_INFO) },
+                                onOpenLyrics = { openOver(Routes.LYRICS) },
+                                onOpenInfo = { openOver(Routes.SONG_INFO) },
                                 onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                                 onAddToPlaylist = { song ->
                                     addToPlaylistSong = song
@@ -823,7 +785,11 @@ fun PopMusicApp() {
                                 positionProvider = playerViewModel::currentPositionMs,
                             )
                         }
-                        composable(Routes.LYRICS) {
+                        composable(
+                            Routes.LYRICS,
+                            enterTransition = { EnterTransition.None },
+                            popExitTransition = { ExitTransition.None },
+                        ) {
                             LyricsScreen(
                                 songId = playerState.mediaId,
                                 title = playerState.title,
@@ -834,7 +800,6 @@ fun PopMusicApp() {
                                 isPlaying = playerState.isPlaying,
                                 positionProvider = playerViewModel::currentPositionMs,
                                 onBack = { navController.popBackStack() },
-                                ambientBackdrop = playerBackdrop,
                                 lyricsStyle = playbackSettings.lyricsStyle,
                                 onLyricsStyleChange = { style ->
                                     app.preferences.updatePlayback { it.copy(lyricsStyle = style) }
@@ -848,11 +813,14 @@ fun PopMusicApp() {
                                 ambientMotion = playbackSettings.ambientMotion,
                             )
                         }
-                        composable(Routes.SONG_INFO) {
+                        composable(
+                            Routes.SONG_INFO,
+                            enterTransition = { EnterTransition.None },
+                            popExitTransition = { ExitTransition.None },
+                        ) {
                             SongInfoScreen(
                                 song = currentSong,
                                 onBack = { navController.popBackStack() },
-                                ambientBackdrop = playerBackdrop,
                             )
                         }
                         composable(Routes.HISTORY) {
@@ -927,8 +895,12 @@ fun PopMusicApp() {
                 }
 
             if (!isFullScreen) {
+                val strip = if (glassOn) rememberGlassStrip(overlayBackdrop, GlassBlurRadius.value, 1.675f, 24f) else null
+                strip?.let {
+                    Box(it.modifier.align(Alignment.BottomCenter).fillMaxWidth().height(210.dp))
+                }
                 CompositionLocalProvider(
-                    LocalAppBackdrop provides overlayBackdrop,
+                    LocalAppBackdrop provides strip,
                 ) {
                     // Dentro de una playlist o de Cuenta sigue marcada su pestaña.
                     PoPBottomBar(
@@ -1181,3 +1153,9 @@ private fun PlaylistMark(added: Boolean) {
         )
     }
 }
+
+/** Pantallas que suben por encima de la que había. */
+private val OverRoutes = setOf(Routes.NOW_PLAYING, Routes.LYRICS, Routes.SONG_INFO)
+
+private fun NavBackStackEntry.isTab() =
+    destination.route in setOf(Routes.HOME, Routes.SEARCH, Routes.RECOGNIZE, Routes.LIBRARY)

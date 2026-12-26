@@ -62,6 +62,9 @@ pub struct Cx {
     pub glass: Glass,
     pub acts: Vec<Act>,
     pub snap: Snap,
+    clock: engine::Clock,
+    /// Lo que se oye en este fotograma, en ms.
+    pub pos: f64,
     pub set: Settings,
     pub favs: HashSet<String>,
     pub albums: HashSet<String>,
@@ -69,6 +72,8 @@ pub struct Cx {
     pub lists: Vec<(String, String)>,
     pub menu: Option<Menu>,
     pub now: f64,
+    /// Hay una pantalla en plena animación (letra a pantalla completa).
+    pub busy: bool,
     /// Color de la canción que suena.
     pub song: Color32,
     hover: (Id, f64, bool),
@@ -90,6 +95,8 @@ impl Cx {
             glass: Glass::default(),
             acts: vec![],
             snap: Snap::default(),
+            clock: Default::default(),
+            pos: 0.0,
             set,
             favs: HashSet::new(),
             albums: HashSet::new(),
@@ -97,9 +104,14 @@ impl Cx {
             lists: vec![],
             menu: None,
             now: 0.0,
+            busy: false,
             song: Color32::from_gray(150),
             hover: (Id::NULL, 0.0, false),
         }
+    }
+    pub fn listen(&mut self, s: Snap) {
+        self.pos = self.clock.tick(&s);
+        self.snap = s;
     }
     pub fn act(&mut self, a: Act) {
         self.acts.push(a);
@@ -559,7 +571,16 @@ impl Cx {
         let cur = self.is_current(t);
         let (a, b, res) = self.card(ui, r, id, &t.title, &t.artists, false, true, cur, |c, p, q, h| c.art(p, q, &t.cover_url, 14.0, 0.05 * h, 1.0));
         self.hover_intent(&res, t);
-        if res.secondary_clicked() {
+        // Con el ratón encima asoma el botón de opciones (lista, cola, radio…).
+        let mut menu = res.secondary_clicked();
+        if res.contains_pointer() && self.menu.is_none() {
+            let c = pos2(r.right() - 22.0, r.top() + 19.0);
+            let m = self.hit(ui, Rect::from_center_size(c, Vec2::splat(32.0)), id.with("mas")).on_hover_text("Más opciones");
+            ui.painter().circle_filled(c, 15.0, Color32::from_black_alpha(if m.hovered() { 210 } else { 150 }));
+            self.icon(ui.painter(), c, ic::DOTS_THREE_VERTICAL, 17.0, Color32::WHITE, true);
+            menu |= m.clicked();
+        }
+        if menu {
             self.open_menu(&res, t, None);
         } else if a || b {
             self.play(tracks, i);

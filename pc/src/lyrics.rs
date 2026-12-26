@@ -157,6 +157,22 @@ pub fn estimate_words(lines: Vec<LyricLine>) -> Vec<LyricLine> {
     }).collect()
 }
 
+/// Hay letras con las palabras de una frase amontonadas en un instante: esas
+/// frases se reparten otra vez por sílabas.
+pub fn repair(mut lines: Vec<LyricLine>) -> Vec<LyricLine> {
+    let mut bad = false;
+    for l in &mut lines {
+        let Some(w) = l.words.as_ref().filter(|w| w.len() > 2 && l.estimated != Some(true)) else { continue };
+        let last = &w[w.len() - 1];
+        let sung = last.t + last.d.unwrap_or(0.0) - w[0].t;
+        if sung < w.iter().map(|w| syllables(&w.text)).sum::<f64>() * 65.0 {
+            l.words = None;
+            bad = true;
+        }
+    }
+    if bad { estimate_words(lines) } else { lines }
+}
+
 /// Índice de la línea activa (búsqueda binaria); -1 si aún no empieza.
 pub fn active_line(lines: &[LyricLine], ms: f64) -> i32 {
     let (mut lo, mut hi, mut found) = (0i32, lines.len() as i32 - 1, -1i32);

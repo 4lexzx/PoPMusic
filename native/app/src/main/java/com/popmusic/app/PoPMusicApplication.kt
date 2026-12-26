@@ -1,5 +1,10 @@
 package com.popmusic.app
 
+import kotlinx.coroutines.delay
+import java.io.File
+import com.popmusic.app.data.lyrics.PartialFile
+import com.popmusic.app.core.PopCore
+import android.media.MediaDataSource
 import android.app.Application
 import android.os.StrictMode
 import android.os.SystemClock
@@ -58,6 +63,22 @@ class PoPMusicApplication : Application() {
 
     /** Caché en disco de URLs de audio resueltas (arranque perezoso, sin coste inicial). */
     val audioUrlCache: AudioUrlCache by lazy { AudioUrlCache(this, cloudSync::videoFor) }
+
+    /**
+     * Audio de la canción para medir su letra: en cuanto hay más de un minuto
+     * bajado o, con [whole], cuando está entera.
+     */
+    suspend fun songAudio(songId: String, whole: Boolean): MediaDataSource? {
+        downloadRepository.localFileFor(songId)?.let { return if (whole) null else PartialFile(it, it.length()) }
+        val key = audioUrlCache.key(songId)
+        val file = File(cacheDir, "audio/${key.replace(Regex("[^A-Za-z0-9._-]"), "_").take(90)}.snd")
+        while (true) {
+            val full = PopCore.ready(key) == 2
+            val size = PopCore.prefix(key)
+            if (file.exists() && (full || (!whole && size > 1_300_000L))) return PartialFile(file, size)
+            delay(700)
+        }
+    }
 
     /** La misma biblioteca en la PC y el celular al entrar con la misma cuenta. */
     val cloudSync: CloudSync by lazy { CloudSync(this, libraryRepository, authRepository, preferences) }

@@ -10,6 +10,8 @@ fn main() -> eframe::Result {
     if std::env::var_os("POPMUSIC_DATA").is_none() && !popmusic::win::single(title) {
         return Ok(());
     }
+    #[cfg(windows)]
+    popmusic::win::boost();
     let (g, max): ([f32; 4], bool) = store::load("window.json").unwrap_or(([0.0; 4], false));
     let icon = image::load_from_memory(include_bytes!("../assets/icon.png")).unwrap().resize(256, 256, image::imageops::FilterType::Lanczos3).to_rgba8();
     let mut v = ViewportBuilder::default()

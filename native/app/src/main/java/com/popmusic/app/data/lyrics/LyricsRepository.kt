@@ -1,5 +1,9 @@
 package com.popmusic.app.data.lyrics
 
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
+import android.media.MediaDataSource
 import android.content.Context
 import android.util.Log
 import com.popmusic.app.core.PopCore
@@ -19,11 +23,12 @@ import java.util.concurrent.ConcurrentHashMap
 class LyricsRepository(context: Context) {
 
     private val network = LrcLibRepository()
-    // "lyrics_v4": las anteriores no se comprobaban contra el audio que suena.
-    private val directory = File(context.cacheDir, "lyrics_v4").apply { mkdirs() }
+    // "lyrics_v5": las anteriores no se ponían a tiempo escuchando la canción.
+    private val directory = File(context.cacheDir, "lyrics_v5").apply { mkdirs() }
     private val offsets = context.getSharedPreferences(OFFSETS_NAME, Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val jobs = ConcurrentHashMap<String, Deferred<Lyrics?>>()
+    private val tuning = Mutex()
     private val memory = ConcurrentHashMap<String, Lyrics>()
 
     fun prefetch(
@@ -72,6 +77,7 @@ class LyricsRepository(context: Context) {
         val array = JSONArray(json)
         val lines = ArrayList<LyricLine>(array.length())
         val plain = StringBuilder()
+        var exact = false
         for (i in 0 until array.length()) {
             val item = array.getJSONObject(i)
             val text = item.optString("text").trim()
@@ -96,10 +102,11 @@ class LyricsRepository(context: Context) {
                     parts += LyricPart(piece, start, end)
                 }
             }
+            if (parts.size > 1 && !item.optBoolean("estimated")) exact = true
             lines += LyricLine(time.toLong(), text, isInstrumental = text.isEmpty(), parts = parts)
         }
         if (plain.isBlank()) return null
-        return Lyrics(lines = withPauses(lines), plainText = plain.toString().trim())
+        return Lyrics(lines = withPauses(lines), plainText = plain.toString().trim(), exactWords = exact)
     }
 
     /** Marca la introducción y los tramos sin voz para no dejar una frase encendida. */
@@ -131,6 +138,62 @@ class LyricsRepository(context: Context) {
         val key = key(songId, title, artist, durationMs)
         memory[key]?.let { return it }
         return prefetch(songId, title, artist, durationMs).await()
+    }
+
+    /**
+     * Escucha la canción ([open] da el audio) y corre la letra hasta donde de
+     * verdad entra la voz. Se hace una vez por canción.
+     */
+    suspend fun tune(
+        songId: String,
+        title: String,
+        artist: String,
+        durationMs: Long,
+        lyrics: Lyrics,
+        audio: suspend (retry: Boolean) -> MediaDataSource?,
+    ): Lyrics? = withContext(Dispatchers.IO) {
+        if (lyrics.tuned || lyrics.lines.isEmpty()) return@withContext null
+        val key = key(songId, title, artist, durationMs)
+        // El reproductor y la pantalla de letra la piden a la vez.
+        tuning.withLock {
+            memory[key]?.takeIf { it.tuned } ?: measure(songId, lyrics, audio).also {
+                memory[key] = it
+                write(key, it)
+            }
+        }
+    }
+
+    private suspend fun measure(songId: String, lyrics: Lyrics, audio: suspend (Boolean) -> MediaDataSource?): Lyrics {
+        val lines = JSONArray().apply {
+            lyrics.lines.filterNot { it.isInstrumental }.forEach { line ->
+                put(JSONObject().put("time", line.timeMs).put("text", line.text).put("estimated", !lyrics.exactWords).apply {
+                    if (line.parts.isNotEmpty()) {
+                        put("words", JSONArray().apply {
+                            line.parts.forEach { put(JSONObject().put("t", it.startMs).put("d", it.endMs - it.startMs).put("text", it.text)) }
+                        })
+                    }
+                })
+            }
+        }.toString()
+        var by = Double.NaN
+        for (retry in listOf(false, true)) {
+            val source = audio(retry) ?: break
+            by = LyricsEar.offset(source, lines)
+            if (!by.isNaN()) break
+        }
+        Log.d(TAG, "letra de $songId: $by ms")
+        val shift = if (by.isNaN()) 0L else by.toLong()
+        fun Long.moved() = if (this > 0L) (this + shift).coerceAtLeast(1L) else this
+        return lyrics.copy(
+            lines = lyrics.lines.map { line ->
+                line.copy(
+                    timeMs = line.timeMs.moved(),
+                    wordTimes = line.wordTimes.map { it.moved() },
+                    parts = line.parts.map { it.copy(startMs = it.startMs.moved(), endMs = it.endMs.moved()) },
+                )
+            },
+            tuned = true,
+        )
     }
 
     fun offsetMs(songId: String, title: String, artist: String, durationMs: Long): Int =
@@ -189,6 +252,8 @@ class LyricsRepository(context: Context) {
             plainText = plain,
             albumName = root.optString("albumName").takeIf { it.isNotBlank() },
             artistName = root.optString("artistName").takeIf { it.isNotBlank() },
+            exactWords = root.optBoolean("exactWords"),
+            tuned = root.optBoolean("tuned"),
         )
     }.onFailure { Log.w(TAG, "Could not read cached lyrics", it) }.getOrNull()
 
@@ -211,6 +276,8 @@ class LyricsRepository(context: Context) {
                     })
                 }
             })
+            put("exactWords", lyrics.exactWords)
+            put("tuned", lyrics.tuned)
             lyrics.plainText?.let { put("plainText", it) }
             lyrics.albumName?.let { put("albumName", it) }
             lyrics.artistName?.let { put("artistName", it) }

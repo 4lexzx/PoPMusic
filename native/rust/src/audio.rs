@@ -63,14 +63,6 @@ static LIMIT: AtomicU64 = AtomicU64::new(256 << 20);
 static OPEN: LazyLock<Mutex<HashMap<String, Weak<Song>>>> = LazyLock::new(Default::default);
 /// Descargas en marcha: mantienen viva su canción.
 static SAVING: LazyLock<Mutex<HashMap<String, Arc<Song>>>> = LazyLock::new(Default::default);
-static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
-    ureq::Agent::config_builder()
-        .timeout_connect(Some(Duration::from_secs(8)))
-        .timeout_global(Some(Duration::from_secs(25)))
-        .max_idle_connections_per_host(8)
-        .build()
-        .into()
-});
 static AGENT_NAME: Mutex<String> = Mutex::new(String::new());
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -152,6 +144,13 @@ pub fn ready(key: &str) -> i32 {
     } else {
         1
     }
+}
+
+/// Bytes seguidos que ya hay desde el principio.
+pub fn prefix(key: &str) -> u64 {
+    let Ok(s) = song(key) else { return 0 };
+    let g = lock(&s.st);
+    (g.have.iter().take_while(|h| **h).count() as u64 * CHUNK).min(g.len)
 }
 
 impl Song {
@@ -288,7 +287,9 @@ impl Song {
                     return Err(Fail::Net);
                 }
             }
-            let r = AGENT.get(url).header("Range", format!("bytes={a}-{b}")).header("User-Agent", &ua).call();
+            // Si por la vía de la dirección no hay manera, por la que haya.
+            let road = if k < 2 { crate::net::road(url) } else { &crate::net::AGENT };
+            let r = road.get(url).header("Range", format!("bytes={a}-{b}")).header("User-Agent", &ua).call();
             let mut r = match r {
                 Ok(r) => r,
                 Err(ureq::Error::StatusCode(401 | 403 | 404 | 410)) => return Err(Fail::Expired),
@@ -470,6 +471,16 @@ mod tests {
         time::Instant,
     };
 
+    #[test]
+    fn misma_via() {
+        use ureq::config::IpFamily::*;
+        let f = crate::net::family;
+        assert_eq!(f("https://x/videoplayback?expire=1&ip=190.1.2.3&id=o"), Some(Ipv4Only));
+        assert_eq!(f("https://x/videoplayback?ip=2800%3A200%3A1&id=o"), Some(Ipv6Only));
+        assert_eq!(f("https://x/hls/ip/2800:200:1/id/9"), Some(Ipv6Only));
+        assert_eq!(f("https://x/hls/ip/190.1.2.3/id/9"), Some(Ipv4Only));
+        assert_eq!(f("https://api.deezer.com/chart?limit=1"), None);
+    }
     static HITS: AtomicUsize = AtomicUsize::new(0);
     fn body() -> Vec<u8> {
         (0..1_000_003u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect()

@@ -68,13 +68,17 @@ pub struct Snap {
     pub playing: bool,
     pub loading: bool,
     pub dur: f64,
+    /// Cambia con cada canción o salto.
+    pub jump: u64,
+    /// La canción que suena, para afinar su letra.
+    pub audio: Option<crate::song::Listen>,
     base: f64,
     at: Instant,
     moving: bool,
 }
 impl Default for Snap {
     fn default() -> Self {
-        Self { tracks: Default::default(), index: 0, shuffle: false, repeat: Repeat::Off, playing: false, loading: false, dur: 0.0, base: 0.0, at: Instant::now(), moving: false }
+        Self { tracks: Default::default(), index: 0, shuffle: false, repeat: Repeat::Off, playing: false, loading: false, dur: 0.0, jump: 0, audio: None, base: 0.0, at: Instant::now(), moving: false }
     }
 }
 impl Snap {
@@ -88,6 +92,36 @@ impl Snap {
     }
     pub fn progress(&self) -> f32 {
         if self.dur > 0.0 { (self.pos() / self.dur).clamp(0.0, 1.0) as f32 } else { 0.0 }
+    }
+}
+
+/// Reloj de la interfaz. La salida de audio pide la canción a tirones, así que
+/// su posición da saltitos: este avanza parejo y se va acercando a ella.
+#[derive(Default)]
+pub struct Clock {
+    pos: f64,
+    at: Option<Instant>,
+    jump: u64,
+}
+/// Lo que tarda en oírse lo que ya se entregó a la salida de audio.
+const BUFFERED: f64 = 50.0;
+impl Clock {
+    /// Lo que se está oyendo ahora mismo, en ms.
+    pub fn tick(&mut self, s: &Snap) -> f64 {
+        self.step(s.jump, s.moving, (s.pos() - if s.moving { BUFFERED } else { 0.0 }).max(0.0), Instant::now())
+    }
+    fn step(&mut self, jump: u64, moving: bool, real: f64, now: Instant) -> f64 {
+        let dt = self.at.map_or(0.0, |t| (now - t).as_secs_f64());
+        let guess = self.pos + if moving { dt * 1000.0 } else { 0.0 };
+        let off = real - guess;
+        self.pos = if self.at.is_none() || jump != self.jump || off.abs() > 150.0 {
+            real
+        } else {
+            // En pausa se queda donde está; al sonar, corrige sin que se note.
+            guess + if moving { off * (1.0 - (-dt * 2.5).exp()) } else { 0.0 }
+        };
+        (self.at, self.jump) = (Some(now), jump);
+        self.pos
     }
 }
 
@@ -143,6 +177,8 @@ struct Engine {
     /// Punto en que se perdió la conexión: al darle a reproducir sigue ahí.
     resume: f64,
     last_pos: f64,
+    moved: Instant,
+    jumps: u64,
 }
 
 pub fn start(q: QueueState, s: &Settings, wake: impl Fn() + Send + 'static) -> (Handle, Receiver<Event>) {
@@ -180,6 +216,8 @@ pub fn start(q: QueueState, s: &Settings, wake: impl Fn() + Send + 'static) -> (
         extending: None,
         resume: 0.0,
         last_pos: 0.0,
+        moved: Instant::now(),
+        jumps: 0,
     };
     // La cabeza de la cola se localiza ya: el primer clic suena al instante.
     prefetch_all(e.tracks.iter().skip(e.index).take(4));
@@ -234,9 +272,14 @@ impl Engine {
             Some(o) if self.loaded => o.pos_ms(),
             _ => 0.0,
         };
-        // Sin avance real (cargando o esperando un salto) no se interpola.
-        let moving = self.playing && self.loaded && base > 0.0 && (base != self.last_pos || base == 0.0);
+        // Sin avance real (cargando o esperando un salto) no se interpola. La
+        // salida pide audio a tirones: entre uno y otro sigue sonando.
+        if base != self.last_pos {
+            self.moved = Instant::now();
+        }
+        let moving = self.playing && self.loaded && base > 0.0 && self.moved.elapsed() < Duration::from_millis(200);
         self.last_pos = base;
+        let age = Duration::from_micros((self.out.as_ref().filter(|_| moving).map_or(0.0, Output::age_ms) * 1000.0) as u64);
         *self.snap.lock().unwrap() = Snap {
             tracks: self.tracks.clone(),
             index: self.index,
@@ -245,8 +288,10 @@ impl Engine {
             playing: self.playing,
             loading: self.loading,
             dur: self.dur,
+            jump: self.jumps,
+            audio: self.out.as_ref().filter(|_| self.loaded).and_then(Output::listen),
             base,
-            at: Instant::now(),
+            at: Instant::now().checked_sub(age).unwrap_or_else(Instant::now),
             moving,
         };
         if wake {
@@ -325,6 +370,7 @@ impl Engine {
             }
             self.dur = dur;
             self.loaded = true;
+            self.jumps += 1;
         }
     }
     fn go(&mut self, i: usize) {
@@ -401,6 +447,7 @@ impl Engine {
                 let max = (self.dur - 500.0).max(0.0);
                 if let Some(o) = self.out.as_mut().filter(|_| self.loaded) {
                     o.seek(ms.clamp(0.0, max));
+                    self.jumps += 1;
                 }
             }
             Cmd::Volume(v) => {
@@ -674,5 +721,30 @@ fn push(mut v: Vec<Track>) {
     // Lo más urgente no está en la tanda en marcha: se adelanta.
     if !busy.is_empty() && !busy.contains(&first) {
         audio::stop_prefetch();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Con lecturas que bailan ±25 ms, el reloj avanza parejo y no se separa.
+    #[test]
+    fn reloj_parejo() {
+        let (mut c, t0) = (Clock::default(), Instant::now());
+        let (mut last, mut worst, mut err) = (0.0, 0f64, 0f64);
+        for i in 0..1440 {
+            let ms = i as f64 * 1000.0 / 144.0;
+            let noise = ((i * 7919) % 51) as f64 - 25.0;
+            let p = c.step(1, true, (10_000.0 + ms + noise).max(0.0), t0 + Duration::from_micros((ms * 1000.0) as u64));
+            if i > 200 {
+                worst = worst.max((p - last - 1000.0 / 144.0).abs());
+                err = err.max((p - 10_000.0 - ms).abs());
+            }
+            last = p;
+        }
+        assert!(worst < 1.0, "salta {worst:.2} ms");
+        assert!(err < 6.0, "se separa {err:.2} ms");
+        // Un salto se sigue en el acto.
+        assert_eq!(c.step(2, true, 60_000.0, t0 + Duration::from_secs(11)), 60_000.0);
     }
 }

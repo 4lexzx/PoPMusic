@@ -12,6 +12,8 @@ pub mod cloud;
 pub mod lyrics;
 #[path = "../../../pc/src/net.rs"]
 pub mod net;
+#[path = "../../../pc/src/onset.rs"]
+pub mod onset;
 #[path = "../../../pc/src/text.rs"]
 pub mod text;
 #[path = "../../../pc/src/types.rs"]

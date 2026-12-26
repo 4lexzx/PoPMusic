@@ -47,7 +47,7 @@ struct State {
     renewing: bool,
 }
 type Renew = Box<dyn Fn() -> Res<String> + Send + Sync>;
-struct Shared {
+pub struct Shared {
     st: Mutex<State>,
     cv: Condvar,
     /// Segundo en que empieza cada segmento; el último valor es el final.
@@ -57,6 +57,8 @@ struct Shared {
     failed: AtomicBool,
     /// Microsegundos.
     pos: AtomicU64,
+    /// Cuándo se leyó `pos` (µs desde el arranque).
+    when: AtomicU64,
     jump: AtomicU64,
     renew: Renew,
 }
@@ -126,7 +128,7 @@ fn split(data: Vec<u8>) -> Res<Seg> {
     Ok(Seg { data, frames, rate, channels })
 }
 fn fetch(url: &str) -> Res<Seg> {
-    let mut r = net::AGENT.get(url).call().map_err(|e| e.to_string())?;
+    let mut r = net::road(url).get(url).call().map_err(|e| e.to_string())?;
     let total = r.headers().get("content-length").and_then(|h| h.to_str().ok()?.parse::<usize>().ok());
     let mut v = vec![];
     r.body_mut().as_reader().take(8 << 20).read_to_end(&mut v).map_err(|e| e.to_string())?;
@@ -213,7 +215,53 @@ impl Shared {
     }
 }
 
+/// Permite oír la canción aparte, sin mantenerla abierta.
+#[derive(Clone)]
+pub struct Listen(std::sync::Weak<Shared>);
+impl Listen {
+    /// Espera a que esté bajada entera y la decodifica con calma.
+    pub fn hear(&self) -> Option<crate::onset::Ear> {
+        let segs = loop {
+            {
+                let sh = self.0.upgrade()?;
+                let g = sh.st.lock().unwrap();
+                if sh.stop.load(Relaxed) || sh.failed.load(Relaxed) {
+                    return None;
+                }
+                if let Some(v) = g.segs.iter().cloned().collect::<Option<Vec<_>>>() {
+                    break v;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        };
+        let n = segs[0].channels as usize;
+        let mut dec = decoder(&segs[0]).ok()?;
+        let mut ear = crate::onset::Ear::new(segs[0].rate, n);
+        for s in &segs {
+            if self.0.strong_count() == 0 {
+                return None;
+            }
+            let mut pcm = Vec::with_capacity(s.frames.len() * 1024 * n);
+            for &(a, b) in &s.frames {
+                match dec.decode(&Packet::new_from_slice(0, 0, 1024, &s.data[a..b])) {
+                    Ok(AudioBufferRef::F32(x)) => {
+                        let last = x.spec().channels.count() - 1;
+                        pcm.extend((0..x.frames()).flat_map(|k| (0..n).map(move |c| (k, c.min(last)))).map(|(k, c)| x.chan(c)[k]));
+                    }
+                    // Una trama dañada ocupa su sitio en silencio.
+                    _ => pcm.resize(pcm.len() + 1024 * n, 0.0),
+                }
+            }
+            ear.push(pcm.into_iter());
+        }
+        Some(ear)
+    }
+}
+
 impl Control {
+    pub fn listen(&self) -> Listen {
+        Listen(Arc::downgrade(&self.sh))
+    }
     /// Abre la canción con solo su primer segmento.
     pub fn open(url: &str, renew: impl Fn() -> Res<String> + Send + Sync + 'static) -> Res<(Self, Song)> {
         let l = list(url)?;
@@ -231,6 +279,7 @@ impl Control {
             going: Default::default(),
             failed: Default::default(),
             pos: Default::default(),
+            when: Default::default(),
             jump: AtomicU64::new(NONE),
             renew: Box::new(renew),
         });
@@ -266,6 +315,11 @@ impl Control {
     pub fn pos_ms(&self) -> f64 {
         let j = self.sh.jump.load(Relaxed);
         (if j == NONE { self.sh.pos.load(Relaxed) } else { j }) as f64 / 1000.0
+    }
+    /// Milisegundos desde que se leyó la posición (hasta 250: después, no avanza).
+    pub fn age_ms(&self) -> f64 {
+        let now = crate::START.elapsed().as_micros() as u64;
+        (now.saturating_sub(self.sh.when.load(Relaxed)) as f64 / 1000.0).min(250.0)
     }
     pub fn seek(&self, ms: f64) {
         self.sh.jump.store((ms.max(0.0) * 1000.0) as u64, Relaxed);
@@ -371,6 +425,7 @@ impl Iterator for Song {
             if self.at < self.buf.len() {
                 let t = self.base + (self.at / self.channels.get() as usize) as f64 / self.rate.get() as f64;
                 self.ctl.sh.pos.store((t * 1e6) as u64, Relaxed);
+                self.ctl.sh.when.store(crate::START.elapsed().as_micros() as u64, Relaxed);
             }
         }
         let odd = self.count % self.channels.get() as u32 != 0;
