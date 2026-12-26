@@ -70,7 +70,8 @@ class CloudSync(
         if (!auth.configured) return
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: Activity) {
-                visible++
+                // Al volver a la app, lo primero es lo que cambió en la PC.
+                if (visible++ == 0 && auth.session.value != null) scope.launch { sync() }
             }
 
             override fun onActivityStopped(activity: Activity) {
@@ -84,17 +85,17 @@ class CloudSync(
             override fun onActivityDestroyed(activity: Activity) = Unit
         })
         scope.launch {
-            // Lo de aquí sube a los 2 s del último cambio.
+            // Lo de aquí sube enseguida.
             combine(
                 auth.session.map { it?.userId }.distinctUntilChanged(),
                 library.state.map { it.favorites to it.playlists }.distinctUntilChanged(),
                 preferences.taste,
             ) { user, _, _ -> user }
-                .debounce(2_000)
+                .debounce(500)
                 .collect { user -> if (user != null) sync() }
         }
         scope.launch {
-            // Lo de la PC se mira cada minuto, con la app a la vista.
+            // Lo de la PC se mira cada pocos segundos, con la app a la vista.
             while (true) {
                 delay(PULL_MS)
                 if (visible > 0 && auth.session.value != null) sync()
@@ -125,7 +126,8 @@ class CloudSync(
             _status.value = "Sin conexión con la nube. Toca para reintentar"
             return true
         }
-        _status.value = "Sincronizando…"
+        // Las pasadas rutinarias duran un instante: no se anuncian.
+        if (_status.value != UP_TO_DATE) _status.value = "Sincronizando…"
         val from = library.state.value
         val taste = preferences.taste.value
         val full = System.currentTimeMillis() - fullAt > FULL_MS
@@ -162,7 +164,7 @@ class CloudSync(
         part.renameTo(file)
         if (full) fullAt = System.currentTimeMillis()
         Log.d(TAG, "Al día: ${out.optInt("pushed")} subidos, ${changes.length()} recibidos")
-        _status.value = "Al día con tu PC"
+        _status.value = UP_TO_DATE
         findVideos()
         return true
     }
@@ -323,7 +325,8 @@ class CloudSync(
 
     companion object {
         private const val TAG = "CloudSync"
-        private const val PULL_MS = 60_000L
+        private const val UP_TO_DATE = "Al día con tu PC"
+        private const val PULL_MS = 8_000L
         private const val FULL_MS = 3_600_000L
         private val VIDEO = Regex("[A-Za-z0-9_-]{11}")
 

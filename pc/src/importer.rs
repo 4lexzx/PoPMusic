@@ -150,8 +150,19 @@ pub fn score(t: &Track, it: &Item) -> f64 {
 }
 
 pub fn find(it: &Item) -> Option<Track> {
+    lookup(it).ok().flatten()
+}
+/// Como `find`, pero distingue "no está" de "no se pudo preguntar".
+pub fn lookup(it: &Item) -> Res<Option<Track>> {
+    let mut failed = None;
     for q in [format!("artist:\"{}\" track:\"{}\"", it.artist, it.title), format!("{} {}", it.artist, it.title)] {
-        let Ok(v) = net::search_tracks_raw(&q, 6) else { continue };
+        let v = match net::search_tracks_raw(&q, 6) {
+            Ok(v) => v,
+            Err(e) => {
+                failed = Some(e);
+                continue;
+            }
+        };
         let mut best: Option<(f64, Track)> = None;
         for t in v {
             let s = score(&t, it);
@@ -162,10 +173,10 @@ pub fn find(it: &Item) -> Option<Track> {
         if let Some((s, t)) = best
             && s >= 0.55
         {
-            return Some(t);
+            return Ok(Some(t));
         }
     }
-    None
+    failed.map_or(Ok(None), Err)
 }
 
 fn st(v: &Value) -> String {

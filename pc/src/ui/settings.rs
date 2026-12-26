@@ -369,7 +369,8 @@ fn account(r: &mut Rows) {
     let (g, a) = (r.app.lib.taste("genres").join(", "), r.app.lib.taste("artists").join(", "));
     let taste = [g, a].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ");
     r.row("Tus gustos", if taste.is_empty() { "Elígelos en la app del celular y aparecerán aquí." } else { &taste }, "generos artistas", |_, _, _| {});
-    let busy = r.app.acc.job.is_some();
+    // Las pasadas rutinarias duran un instante: no se anuncian.
+    let busy = r.app.acc.job.is_some() && r.app.acc.tried.is_some_and(|t| t.elapsed().as_secs_f32() > 0.8);
     let hint = match r.app.acc.done {
         _ if !err.is_empty() => format!("{err}. Se reintenta sola."),
         None => "Sincronizando…".into(),

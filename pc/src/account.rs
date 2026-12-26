@@ -14,12 +14,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::{Read, Write},
     net::TcpListener,
     sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
     },
     time::{Duration, Instant},
 };
@@ -259,10 +259,10 @@ fn track(v: &Value, known: &HashMap<String, Track>) -> Track {
             ..Default::default()
         }
     } else {
-        // Guardada en el celular: se busca en el catálogo para tener carátula HD.
+        // Guardada en el celular: se muestra ya con sus datos, y `improve` la
+        // cambia después por la del catálogo.
         let (artist, title) = crate::text::clean_video_title(&s("title"), &s("artist"));
-        let it = importer::Item { title, artist, dur: v["ms"].as_f64().unwrap_or(0.0), cover: s("cover") };
-        importer::find(&it).unwrap_or_else(|| Track { id: format!("yt:{yt}:{key}"), title: it.title, artists: it.artist, cover_url: it.cover, duration_ms: it.dur, ..Default::default() })
+        Track { id: format!("yt:{yt}:{key}"), title, artists: artist, cover_url: s("cover"), duration_ms: v["ms"].as_f64().unwrap_or(0.0), ..Default::default() }
     };
     t.cloud_key = Some(key);
     // El mismo vídeo que suena en el celular.
@@ -312,43 +312,6 @@ pub fn sync(mut s: Session, lib: Library, full: bool, cleared: bool) -> Res<Sync
             let k = t.cloud_key.clone().unwrap_or_else(|| crate::text::cloud_key(&t.title, &t.artists));
             known.entry(k).or_insert_with(|| t.clone());
         }
-    }
-    // Buscar en el catálogo va por la red: varias a la vez.
-    let mut want: HashMap<String, Value> = HashMap::new();
-    for d in changes.iter().filter_map(|c| c.data.as_ref()) {
-        for v in d["songs"].as_array().into_iter().flatten().chain(std::iter::once(d)) {
-            if let Some(k) = v["key"].as_str().filter(|k| !known.contains_key(*k)) {
-                want.entry(k.into()).or_insert_with(|| v.clone());
-            }
-        }
-    }
-    let (want, next, got) = (want.into_iter().collect::<Vec<_>>(), AtomicUsize::new(0), Mutex::new(vec![]));
-    std::thread::scope(|sc| {
-        for _ in 0..want.len().min(6) {
-            sc.spawn(|| {
-                while let Some((k, v)) = want.get(next.fetch_add(1, Relaxed)) {
-                    let t = track(v, &known);
-                    got.lock().unwrap().push((k.clone(), t));
-                }
-            });
-        }
-    });
-    // Dos versiones distintas no pueden quedar como la misma canción: la
-    // segunda conserva su propio vídeo.
-    let mut used: HashMap<String, String> = known.iter().map(|(k, t)| (t.id.clone(), k.clone())).collect();
-    let mut got = got.into_inner().unwrap();
-    got.sort_by(|a, b| a.0.cmp(&b.0));
-    for (k, mut t) in got {
-        let v = want.iter().find(|w| w.0 == k).map(|w| &w.1);
-        let yt = v.and_then(|v| v["yt"].as_str()).unwrap_or("");
-        if used.contains_key(&t.id) && !yt.is_empty() {
-            let v = v.unwrap();
-            let (artist, title) = crate::text::clean_video_title(v["title"].as_str().unwrap_or(""), v["artist"].as_str().unwrap_or(""));
-            t = Track { id: format!("yt:{yt}:{k}"), title, artists: artist, cover_url: v["cover"].as_str().unwrap_or("").into(), duration_ms: v["ms"].as_f64().unwrap_or(0.0), cloud_key: Some(k.clone()), ..Default::default() };
-            audio::remember(&t, yt);
-        }
-        used.insert(t.id.clone(), k.clone());
-        known.insert(k, t);
     }
     let edits = changes
         .into_iter()
@@ -408,6 +371,32 @@ impl Synced {
     }
 }
 
+/// ¿Llegó del celular y aún no está enlazada con el catálogo?
+pub fn plain(t: &Track) -> bool {
+    t.id.starts_with("yt:") && t.cloud_key.is_some()
+}
+/// Busca en el catálogo unas cuantas canciones del celular, para tener su
+/// carátula HD, su álbum y su artista. `None`: no están; las que fallan por la
+/// red no aparecen en la respuesta.
+pub fn improve(list: Vec<Track>) -> Vec<(Track, Option<Track>)> {
+    let found = crate::net::par(&list, |t| importer::lookup(&importer::Item { title: t.title.clone(), artist: t.artists.clone(), dur: t.duration_ms, cover: t.cover_url.clone() }));
+    let mut out = vec![];
+    for (t, f) in list.into_iter().zip(found) {
+        let Ok(f) = f else { continue };
+        let f = f.map(|mut n| {
+            n.cloud_key = t.cloud_key.clone();
+            // El mismo vídeo que suena en el celular.
+            let yt = t.id.split(':').nth(1).unwrap_or("");
+            if !yt.is_empty() && audio::video(&n).is_empty() {
+                audio::remember(&n, yt);
+            }
+            n
+        });
+        out.push((t, f));
+    }
+    out
+}
+
 /// Estado de la cuenta en la app.
 #[derive(Default)]
 pub struct Account {
@@ -423,4 +412,16 @@ pub struct Account {
     /// Hay cambios de este equipo por subir desde este momento.
     pub dirty: Option<Instant>,
     pub cleared: bool,
+    pub polish: Polish,
+}
+/// Mejora en segundo plano de las canciones que llegaron del celular.
+#[derive(Default)]
+pub struct Polish {
+    pub job: Option<crate::ui::Job<Vec<(Track, Option<Track>)>>>,
+    /// No están en el catálogo: se quedan con su vídeo.
+    pub unknown: Option<HashSet<String>>,
+    pub idle: bool,
+    pub wait: Option<Instant>,
+    /// Canción antes de mejorarla → la nueva: la cola puede tener la de antes.
+    pub now: HashMap<String, Track>,
 }

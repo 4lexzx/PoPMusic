@@ -390,6 +390,11 @@ impl App {
     fn sync_library(&mut self) {
         let l = &self.lib;
         self.cx.favs = l.favorites.iter().map(|t| t.id.clone()).collect();
+        for (old, t) in &self.acc.polish.now {
+            if self.cx.favs.contains(&t.id) {
+                self.cx.favs.insert(old.clone());
+            }
+        }
         self.cx.albums = l.albums.iter().map(|t| t.id.clone()).collect();
         self.cx.follows = l.artists.iter().map(|t| t.id.clone()).collect();
         self.cx.lists = l.playlists.iter().map(|p| (p.id.clone(), p.name.clone())).collect();
@@ -455,6 +460,7 @@ impl App {
                 }));
             }
             Act::Fav(t) => {
+                let t = self.acc.polish.now.get(&t.id).cloned().unwrap_or(t);
                 let had = self.cx.favs.contains(&t.id);
                 self.toast(if had { "Quitada de Me gusta" } else { "Añadida a Me gusta" }, &t.title);
                 if had {
@@ -465,6 +471,7 @@ impl App {
                 self.library_changed();
             }
             Act::AddTo(id, t) => {
+                let t = self.acc.polish.now.get(&t.id).cloned().unwrap_or(t);
                 if let Some(p) = self.lib.playlists.iter_mut().find(|p| p.id == id) {
                     let (dup, name) = (p.tracks.iter().any(|x| x.id == t.id), p.name.clone());
                     if !dup {
@@ -669,6 +676,7 @@ impl App {
         }
         self.feed_tick();
         self.cloud_tick();
+        self.polish_tick();
         // Actualizaciones: al abrir y cada 6 h.
         if self.update_job.is_none() && self.update_at.elapsed() > Duration::from_secs(6 * 3600) {
             self.update_at = Instant::now();
@@ -746,6 +754,7 @@ impl App {
                     }
                     if news {
                         self.library_seen();
+                        self.acc.polish.idle = false;
                     }
                     if first {
                         self.toast("Biblioteca sincronizada", "La misma en la PC y el celular");
@@ -766,10 +775,10 @@ impl App {
             return;
         }
         let since = |t: Option<Instant>| t.map(|t| t.elapsed().as_secs_f64()).unwrap_or(f64::MAX);
-        // Lo de aquí sube a los 2 s del último cambio; lo de fuera se mira cada minuto.
-        let every = if self.acc.error.is_empty() { 60.0 } else { 30.0 };
-        let ready = since(self.acc.tried) > if self.acc.error.is_empty() { 2.0 } else { 15.0 };
-        let mine = self.acc.dirty.is_some_and(|t| t.elapsed().as_secs_f64() > 2.0);
+        // Lo de aquí sube enseguida; lo de fuera se mira cada pocos segundos.
+        let every = if self.acc.error.is_empty() { 6.0 } else { 30.0 };
+        let ready = since(self.acc.tried) > if self.acc.error.is_empty() { 0.5 } else { 15.0 };
+        let mine = self.acc.dirty.is_some_and(|t| t.elapsed().as_secs_f64() > 0.5);
         let watching = self.cx.ctx.input(|i| i.viewport().focused.unwrap_or(true)) || self.acc.done.is_none();
         if ready && (mine || (watching && since(self.acc.tried) > every)) {
             let full = since(self.acc.full) > 3600.0;
@@ -780,7 +789,52 @@ impl App {
             let (s, lib, cleared) = (s.clone(), Library { recent: vec![], ..self.lib.clone() }, self.acc.cleared);
             self.acc.job = Some(Job::run(&self.cx.ctx, move || account::sync(s, lib, full, cleared)));
         } else {
-            self.cx.ctx.request_repaint_after(Duration::from_secs(if self.acc.dirty.is_some() { 1 } else { 20 }));
+            self.cx.ctx.request_repaint_after(Duration::from_millis(if self.acc.dirty.is_some() { 300 } else { 6100 }));
+        }
+    }
+    /// Canciones del celular → catálogo, poco a poco y sin molestar.
+    fn polish_tick(&mut self) {
+        let done = self.acc.polish.job.as_ref().and_then(|j| j.take());
+        if let Some(v) = done {
+            self.acc.polish.job = None;
+            if v.is_empty() {
+                // Sin red: se prueba más tarde.
+                self.acc.polish.wait = Some(Instant::now());
+            }
+            let unknown = self.acc.polish.unknown.get_or_insert_default();
+            let mut used: std::collections::HashSet<String> = self.lib.favorites.iter().chain(self.lib.playlists.iter().flat_map(|p| &p.tracks)).map(|t| t.id.clone()).collect();
+            let mut swap = std::collections::HashMap::new();
+            for (old, new) in v {
+                match new {
+                    // Dos versiones distintas no pueden quedar como la misma.
+                    Some(n) if used.insert(n.id.clone()) => _ = swap.insert(old.id, n),
+                    _ => _ = unknown.insert(old.id),
+                }
+            }
+            store::save("sin-catalogo.json", unknown);
+            for t in self.lib.favorites.iter_mut().chain(self.lib.playlists.iter_mut().flat_map(|p| &mut p.tracks)) {
+                if let Some(n) = swap.get(&t.id) {
+                    *t = n.clone();
+                }
+            }
+            self.acc.polish.now.extend(swap);
+            self.sync_library();
+            self.save_at = Some(Instant::now());
+        }
+        let p = &mut self.acc.polish;
+        if p.job.is_some() || p.idle || p.wait.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
+            return;
+        }
+        let unknown = p.unknown.get_or_insert_with(|| store::load("sin-catalogo.json").unwrap_or_default());
+        let mut seen = std::collections::HashSet::new();
+        let next: Vec<Track> = self.lib.favorites.iter().chain(self.lib.playlists.iter().flat_map(|p| &p.tracks)).filter(|t| account::plain(t) && !unknown.contains(&t.id) && seen.insert(&t.id)).take(8).cloned().collect();
+        if next.is_empty() {
+            p.idle = true;
+            if !p.now.is_empty() {
+                self.library_seen();
+            }
+        } else {
+            p.job = Some(Job::run(&self.cx.ctx, move || account::improve(next)));
         }
     }
 

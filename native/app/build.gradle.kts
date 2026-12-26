@@ -41,8 +41,8 @@ android {
         applicationId = "com.popmusic.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 15
-        versionName = "0.1.15"
+        versionCode = 16
+        versionName = "0.1.16"
 
         // El motor en Rust (rust/compilar.sh) se compila para estas.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
