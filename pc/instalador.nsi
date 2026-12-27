@@ -15,11 +15,17 @@ Name "PoP Music"
 OutFile "dist\PoPMusic-PC-Setup-${VERSION}.exe"
 InstallDir "$LOCALAPPDATA\Programs\PoP Music"
 RequestExecutionLevel user
-SetCompressor /SOLID lzma
+; Sin /SOLID: el antivirus puede mirar cada archivo por separado.
+SetCompressor lzma
+ManifestSupportedOS all
+BrandingText "PoP Music ${VERSION}"
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "PoP Music"
 VIAddVersionKey "FileDescription" "Instalador de PoP Music"
 VIAddVersionKey "FileVersion" "${VERSION}"
+VIAddVersionKey "ProductVersion" "${VERSION}"
+VIAddVersionKey "CompanyName" "4lexzx"
+VIAddVersionKey "Comments" "https://github.com/4lexzx/PoPMusic"
 VIAddVersionKey "LegalCopyright" "4lexzx"
 
 !define MUI_ICON "assets\icon.ico"
@@ -63,6 +69,7 @@ Section
   WriteRegStr HKCU "${REG}" "DisplayName" "PoP Music"
   WriteRegStr HKCU "${REG}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${REG}" "Publisher" "4lexzx"
+  WriteRegStr HKCU "${REG}" "URLInfoAbout" "https://github.com/4lexzx/PoPMusic"
   WriteRegStr HKCU "${REG}" "DisplayIcon" "$INSTDIR\PoP Music.exe"
   WriteRegStr HKCU "${REG}" "UninstallString" '"$INSTDIR\Desinstalar.exe"'
   WriteRegDWORD HKCU "${REG}" "NoModify" 1

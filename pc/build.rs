@@ -13,6 +13,7 @@ fn main() {
     {
         let mut r = winresource::WindowsResource::new();
         r.set_icon("assets/icon.ico").set("ProductName", "PoP Music").set("FileDescription", "PoP Music");
+        r.set("CompanyName", "4lexzx").set("LegalCopyright", "4lexzx").set("OriginalFilename", "PoP Music.exe");
         if let Err(e) = r.compile() {
             println!("cargo:warning=icono: {e}");
         }
