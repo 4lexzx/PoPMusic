@@ -46,6 +46,12 @@ class YouTubeRepository {
         }
     }
 
+    /** Textos para completar una búsqueda a medio escribir. */
+    suspend fun completions(query: String): List<String> = withContext(Dispatchers.IO) {
+        NewPipeInitializer.ensureInitialized()
+        ServiceList.YouTube.suggestionExtractor.suggestionList(query)
+    }
+
     /** Videos musicales de YouTube Music (en vivo, covers…). Solo para el buscador. */
     suspend fun musicVideos(query: String): List<Song> = withContext(Dispatchers.IO) {
         NewPipeInitializer.ensureInitialized()

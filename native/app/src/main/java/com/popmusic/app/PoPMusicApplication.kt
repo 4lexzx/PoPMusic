@@ -54,12 +54,16 @@ class PoPMusicApplication : Application() {
         private set
 
     /**
-     * Sesión de la sala "Todos controlan" (tanda 9): vive mientras la app
+     * Sesión de la sala: vive mientras la app
      * viva, para que navegar fuera de la pantalla no cierre la sala.
      */
     val partySession: com.popmusic.app.data.party.PartySession by lazy {
         com.popmusic.app.data.party.PartySession(this)
     }
+
+    /** "A la cola" desde cualquier pantalla: en una sala, a la cola de todos. */
+    fun addToQueue(songs: List<com.popmusic.app.domain.Song>) =
+        if (partySession.active) partySession.addSongs(songs) else playerConnection.addToQueue(songs)
 
     /** Caché en disco de URLs de audio resueltas (arranque perezoso, sin coste inicial). */
     val audioUrlCache: AudioUrlCache by lazy { AudioUrlCache(this, cloudSync::videoFor) }

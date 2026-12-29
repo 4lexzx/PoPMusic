@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.imePadding
@@ -55,6 +56,8 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
@@ -125,6 +128,8 @@ fun PartyScreen(
     val clipboard = LocalClipboardManager.current
     val interaction = remember { MutableInteractionSource() }
     var tab by remember { mutableStateOf(PartyTab.QUEUE) }
+    val taste by viewModel.taste.collectAsState()
+    LaunchedEffect(taste) { viewModel.loadTasteSuggestions() }
 
     Column(
         modifier = modifier
@@ -412,6 +417,9 @@ private fun RoomContent(
             )
         }
 
+        // Solo en la cola: al buscar, el teclado ya deja poco sitio.
+        if (tab == PartyTab.QUEUE) ControlRow(state = state, onHostOnly = viewModel::setHostOnly)
+
         Spacer(Modifier.height(6.dp))
 
         // ————— Pestañas: control segmentado —————
@@ -444,6 +452,65 @@ private fun RoomContent(
             )
             PartyTab.SEARCH -> SearchTab(state = state, viewModel = viewModel)
             PartyTab.MY_MUSIC -> MyMusicTab(state = state, viewModel = viewModel)
+        }
+    }
+}
+
+/** Quién controla: el creador lo elige; los demás solo lo ven. */
+@Composable
+private fun ControlRow(state: PartyUiState, onHostOnly: (Boolean) -> Unit) {
+    val snapshot = state.snapshot ?: return
+    if (!state.isHost && !snapshot.hostOnly) return
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Surface2)
+            .then(
+                if (state.isHost) {
+                    Modifier.toggleable(
+                        value = snapshot.hostOnly,
+                        role = androidx.compose.ui.semantics.Role.Switch,
+                        onValueChange = onHostOnly,
+                    )
+                } else {
+                    Modifier
+                },
+            )
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = if (state.isHost) "Solo yo controlo" else "Controla ${snapshot.hostName.ifBlank { "quien creó la sala" }}",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = Ink,
+            )
+            Text(
+                text = when {
+                    !state.isHost -> "Tú puedes añadir canciones."
+                    snapshot.hostOnly -> "Los demás solo añaden canciones."
+                    else -> "Ahora todos pueden pausar y saltar."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = Muted,
+            )
+        }
+        if (state.isHost) {
+            Spacer(Modifier.width(12.dp))
+            Switch(
+                checked = snapshot.hostOnly,
+                onCheckedChange = null,
+                colors = SwitchDefaults.colors(
+                    checkedTrackColor = Ink,
+                    checkedThumbColor = OnInk,
+                    uncheckedTrackColor = Surface3,
+                    uncheckedThumbColor = Muted,
+                    uncheckedBorderColor = LineStrong,
+                ),
+            )
         }
     }
 }
@@ -603,10 +670,8 @@ private fun QueueTab(
     val currentIndex = snapshot?.index ?: -1
     val currentSong = queue.getOrNull(currentIndex)
     val playerState by viewModel.playerState.collectAsState()
-    // El botón reflecting el estado REAL del reproductor, no snapshot.playing:
-    // al saltar, isPlaying pasa por false durante el buffering y el snapshot
-    // publicaba ese false, dejando el icono en "Reproducir" mientras sonaba.
-    val playing = playerState.isPlaying
+    // Lo que suena en la sala, no el reproductor: mientras carga no parpadea.
+    val playing = state.playing
 
     // La canción que YA suena no se lista (está en la tarjeta "Ahora suena");
     // se conserva el índice original de cada fila para que `jumpTo` siga
@@ -624,9 +689,10 @@ private fun QueueTab(
             NowPlayingCard(
                 song = currentSong,
                 playing = playing,
-                shuffle = playerState.shuffle,
-                repeatMode = playerState.repeatMode,
+                shuffle = snapshot?.shuffle == true,
+                repeatMode = snapshot?.repeatMode ?: Player.REPEAT_MODE_OFF,
                 durationMs = playerState.durationMs,
+                canControl = state.canControl,
                 viewModel = viewModel,
             )
         }
@@ -722,6 +788,7 @@ private fun QueueTab(
                         isCurrent = index == currentIndex,
                         justAdded = song.id in state.justAdded,
                         onClick = { viewModel.jumpTo(index) },
+                        enabled = state.canControl,
                     )
                 }
             }
@@ -759,6 +826,7 @@ private fun NowPlayingCard(
     shuffle: Boolean,
     repeatMode: Int,
     durationMs: Long,
+    canControl: Boolean,
     viewModel: PartyViewModel,
 ) {
     val position by viewModel.positionMs.collectAsState()
@@ -856,7 +924,7 @@ private fun NowPlayingCard(
                 }
             }
             Spacer(Modifier.height(16.dp))
-            Row(
+            if (canControl) Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
@@ -1045,7 +1113,6 @@ private fun SearchTab(
     val tasteLoading by viewModel.tasteLoading.collectAsState()
     val taste by viewModel.taste.collectAsState()
     val queued = state.snapshot?.queue?.mapTo(HashSet()) { it.id }.orEmpty()
-    LaunchedEffect(taste) { viewModel.loadTasteSuggestions() }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1158,6 +1225,29 @@ private fun SearchTab(
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                     )
+                }
+            }
+        }
+
+        if (state.searchQuery.isNotBlank() && state.completions.isNotEmpty()) {
+            item(key = "completions") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(state.completions) { text ->
+                        Text(
+                            text,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Ink,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Surface2)
+                                .border(1.dp, Ink.copy(alpha = 0.06f), CircleShape)
+                                .clickable { viewModel.onSearchQueryChange(text) }
+                                .padding(horizontal = 14.dp, vertical = 9.dp),
+                        )
+                    }
                 }
             }
         }
@@ -1358,6 +1448,7 @@ private fun QueueRow(
     isCurrent: Boolean,
     justAdded: Boolean,
     onClick: () -> Unit,
+    enabled: Boolean = true,
 ) {
     val interaction = remember { MutableInteractionSource() }
     Row(
@@ -1372,6 +1463,7 @@ private fun QueueRow(
             .clickable(
                 interactionSource = interaction,
                 indication = ripple(bounded = true),
+                enabled = enabled,
                 onClick = onClick,
             )
             .pressScale(interaction, pressedScale = 0.98f)

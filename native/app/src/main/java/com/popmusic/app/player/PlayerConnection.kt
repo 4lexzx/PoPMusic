@@ -13,6 +13,8 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import com.popmusic.app.data.party.PartyEngine
+import com.popmusic.app.data.party.RoomPlayer
 import com.popmusic.app.data.recent.RecentStore
 import com.popmusic.app.domain.Song
 import kotlinx.coroutines.CoroutineScope
@@ -63,6 +65,154 @@ class PlayerConnection(private val context: Context) {
                 error = error.reason(),
                 isBuffering = false,
             )
+        }
+
+        // ————— Con sala abierta, lo que pase aquí se le cuenta a la sala —————
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            val engine = roomEngine ?: return
+            if (playWhenReady == roomPlay) return
+            roomPlay = playWhenReady
+            val bySystem = reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS ||
+                reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY ||
+                SystemClock.elapsedRealtime() - PlaybackService.autoPausedAt < 1_000L
+            when {
+                reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM -> Unit
+                !playWhenReady && bySystem -> engine.onSystemPause(controller?.playerError != null)
+                else -> engine.onUserPlay(playWhenReady)
+            }
+        }
+
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            if (reason != Player.DISCONTINUITY_REASON_SEEK || roomSeeking) return
+            roomEngine?.onUserSeek(newPosition.mediaItemIndex, newPosition.positionMs)
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val auto = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ||
+                reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
+            if (auto) roomEngine?.onAutoNext(controller?.currentMediaItemIndex ?: return)
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_ENDED) roomEngine?.onEnded()
+        }
+
+        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+            // El orden lo pone la sala: la mezcla es de todos, no de cada uno.
+            val engine = roomEngine ?: return
+            if (!shuffleModeEnabled) return
+            controller?.shuffleModeEnabled = false
+            engine.toggleShuffle()
+        }
+
+        override fun onRepeatModeChanged(repeatMode: Int) {
+            val engine = roomEngine ?: return
+            if (repeatMode != roomRepeat) engine.setRepeat(repeatMode)
+        }
+    }
+
+    // ————————————————— Sala —————————————————
+
+    private var roomEngine: PartyEngine? = null
+
+    /** Últimas órdenes de la sala, para distinguirlas de lo que hace la persona. */
+    private var roomPlay = false
+    private var roomSeeking = false
+    private var roomRepeat = Player.REPEAT_MODE_OFF
+
+    fun enterRoom(engine: PartyEngine) {
+        playJob?.cancel()
+        pendingQueue = null
+        pendingSkipId = null
+        PlaybackService.roomUnavailable = { id -> scope.launch { roomEngine?.onUnavailable(id) } }
+        controller?.let {
+            it.pause()
+            it.shuffleModeEnabled = false
+        }
+        roomPlay = false
+        roomEngine = engine
+    }
+
+    fun leaveRoom() {
+        roomEngine = null
+        PlaybackService.roomUnavailable = null
+        controller?.setPlaybackSpeed(1f)
+    }
+
+    /** El reproductor visto desde la sala. */
+    val room = object : RoomPlayer {
+        override fun queueIds(): List<String> =
+            controller?.let { c -> List(c.mediaItemCount) { c.getMediaItemAt(it).mediaId } }.orEmpty()
+
+        override fun index() = currentIndex()
+
+        override fun positionMs() = currentPositionMs()
+
+        override fun soundMs() = PlaybackService.livePositionMs(index()) ?: positionMs()
+
+        override fun durationMs() = controller?.duration?.coerceAtLeast(0L) ?: 0L
+
+        override fun sounding() = controller?.isPlaying == true
+
+        override fun ready() = controller?.playbackState == Player.STATE_READY
+
+        override fun wantsPlay() = controller?.playWhenReady == true
+
+        override fun setQueue(songs: List<Song>, index: Int, positionMs: Long) {
+            val c = controller ?: return connect()
+            val current = c.currentMediaItemIndex
+            val same = c.mediaItemCount > 0 && c.currentMediaItem?.mediaId == songs[index].id && c.playerError == null
+            roomSeeking = true
+            if (same) {
+                // Se rehace alrededor de la que suena, sin cortarla.
+                val ids = queueIds()
+                if (current == index && songs.size > ids.size && songs.take(ids.size).map { it.id } == ids) {
+                    c.addMediaItems(songs.drop(ids.size).map { it.toMediaItem() })
+                } else {
+                    if (current + 1 < c.mediaItemCount) c.removeMediaItems(current + 1, c.mediaItemCount)
+                    if (current > 0) c.removeMediaItems(0, current)
+                    if (index > 0) c.addMediaItems(0, songs.take(index).map { it.toMediaItem() })
+                    if (index < songs.lastIndex) c.addMediaItems(songs.drop(index + 1).map { it.toMediaItem() })
+                }
+            } else {
+                roomPlay = false
+                c.playWhenReady = false
+                c.setMediaItems(songs.map { it.toMediaItem() }, index, positionMs)
+                c.prepare()
+            }
+            roomSeeking = false
+        }
+
+        override fun clear() = clearQueue()
+
+        override fun seek(index: Int, positionMs: Long) {
+            val c = controller ?: return
+            if (index !in 0 until c.mediaItemCount) return
+            roomSeeking = true
+            c.seekTo(index, positionMs)
+            if (c.playbackState == Player.STATE_IDLE) c.prepare()
+            roomSeeking = false
+            _positionMs.value = positionMs
+        }
+
+        override fun setPlaying(playing: Boolean) {
+            if (controller == null) return
+            roomPlay = playing
+            this@PlayerConnection.setPlaying(playing)
+        }
+
+        override fun setSpeed(speed: Float) {
+            controller?.setPlaybackSpeed(speed)
+        }
+
+        override fun setRepeat(mode: Int) {
+            roomRepeat = mode
+            controller?.let { if (it.repeatMode != mode) it.repeatMode = mode }
         }
     }
 
@@ -206,8 +356,6 @@ class PlayerConnection(private val context: Context) {
         controller?.seekTo(safePosition)
     }
 
-    // ————— Sala "Todos controlan": lectura y mando compartido —————
-
     /** Cola actual reconstruida desde los MediaItems (para compartirla). */
     fun currentQueue(): List<Song> {
         val mediaController = controller ?: return emptyList()
@@ -249,13 +397,6 @@ class PlayerConnection(private val context: Context) {
         }
     }
 
-    /** Salta directo a un índice de la cola (sin pasar por anterior/siguiente). */
-    fun skipTo(index: Int) {
-        val mediaController = controller ?: return
-        if (index !in 0 until mediaController.mediaItemCount) return
-        mediaController.seekTo(index, 0L)
-    }
-
     /** Posición del audio que sale ahora mismo; las letras dependen de ella. */
     fun currentPositionMs(): Long {
         val remote = controller
@@ -272,10 +413,8 @@ class PlayerConnection(private val context: Context) {
     }
 
     /**
-     * Vacía la cola y detiene la reproducción. Lo usa la sala al CREAR una
-     * sala nueva: la cola de la sala es la del reproductor, así que para
-     * que la sala empiece sin ninguna canción hay que vaciarla también aquí
-     * (si no, las canciones anteriores seguían apareciendo en la nueva sala).
+     * Vacía la cola y detiene la reproducción. Lo usa la sala mientras no
+     * tiene canciones: en ella solo suena lo que alguien añade.
      */
     fun clearQueue() {
         playJob?.cancel()

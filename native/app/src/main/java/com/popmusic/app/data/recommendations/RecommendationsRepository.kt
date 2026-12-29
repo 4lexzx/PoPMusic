@@ -7,6 +7,8 @@ import com.popmusic.app.domain.Song
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.sync.Semaphore
 
 data class TasteRecommendations(
     val songs: List<Song> = emptyList(),
@@ -156,6 +158,8 @@ class RecommendationsRepository(
         tasteArtists: List<String>,
         excludeIds: Set<String> = emptySet(),
         limit: Int = 30,
+        /** Se llama con lo que ya hay cada vez que llega una búsqueda. */
+        onPartial: (List<Song>) -> Unit = {},
     ): List<Song> {
         val ownArtists = (library.favorites + library.playlists.flatMap { it.songs })
             .map { it.artist.trim().removeSuffix(" - Topic") }
@@ -176,9 +180,22 @@ class RecommendationsRepository(
             if (isEmpty()) addAll(FALLBACK_QUERIES)
         }.distinct()
 
-        val lists = supervisorScope {
+        fun blend(lists: List<List<Song>>): List<Song> {
+            // Se reparten por turnos para que ningún gusto acapare la lista.
+            val mixed = (0 until (lists.maxOfOrNull { it.size } ?: 0)).flatMap { turn ->
+                lists.mapNotNull { it.getOrNull(turn) }
+            }
+            return diversify(
+                dedupeBySong(mixed.filter { it.id !in excludeIds && isSongLike(it) }),
+            ).take(limit)
+        }
+
+        // De dos en dos: el buscador de la sala necesita la red libre.
+        val gate = Semaphore(2)
+        val done = ArrayList<List<Song>>()
+        supervisorScope {
             queries.map { query ->
-                async {
+                async { gate.withPermit {
                     val songs = runCatching { youtube.search(query) }
                         .getOrDefault(emptyList())
                         .filter(::isSongLike)
@@ -187,17 +204,16 @@ class RecommendationsRepository(
                     val related = songs.firstOrNull()
                         ?.let { youtube.musicRadio(it.id).songs.drop(1).take(6) }
                         .orEmpty()
-                    (songs.shuffled().take(8) + related).shuffled()
-                }
+                    val found = (songs.shuffled().take(8) + related).shuffled()
+                    val partial = synchronized(done) {
+                        done += found
+                        done.toList()
+                    }
+                    onPartial(blend(partial))
+                } }
             }.awaitAll()
         }
-        // Se reparten por turnos para que ningún gusto acapare la lista.
-        val mixed = (0 until (lists.maxOfOrNull { it.size } ?: 0)).flatMap { turn ->
-            lists.shuffled().mapNotNull { it.getOrNull(turn) }
-        }
-        return diversify(
-            dedupeBySong(mixed.filter { it.id !in excludeIds && isSongLike(it) }),
-        ).take(limit)
+        return blend(done)
     }
 
     /** Temas de secciones horizontales: gustos elegidos, luego artistas de la biblioteca, luego géneros. */

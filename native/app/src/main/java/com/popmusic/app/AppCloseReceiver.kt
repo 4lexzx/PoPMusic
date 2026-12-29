@@ -144,6 +144,7 @@ class AppCloseReceiver : BroadcastReceiver() {
             // 2. Soltar el controlador y limpiar el estado en memoria (mini
             //    reproductor vacío al volver) y así dejar el servicio sin
             //    clientes para que pueda destruirse.
+            runCatching { app?.partySession?.takeIf { it.active }?.leave() }
             runCatching { app?.playerConnection?.resetAfterClose() }
             // 3. Notificación fuera ya (refuerzo del borrado en onDestroy).
             runCatching {

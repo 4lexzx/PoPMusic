@@ -1,5 +1,6 @@
 package com.popmusic.app.data.party
 
+import android.os.SystemClock
 import android.util.Log
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -19,15 +20,17 @@ import java.util.concurrent.TimeUnit
  *  - push:  {topic, event:"broadcast", payload:{event, type:"broadcast", payload}, ref, join_ref}
  *  - heart: {topic:"phoenix", event:"heartbeat", payload:{}, ref} cada 25 s
  *
- * No hay host: el último broadcast recibido gana (cola en vivo compartida).
+ * Solo transporta mensajes y presencia; quién manda y qué suena lo decide [PartyEngine].
  */
 class PartyClient(
     private val supabaseUrl: String,
     private val anonKey: String,
+    private val myId: String = UUID.randomUUID().toString().take(8),
 ) {
 
     var onStatus: ((PartyStatus) -> Unit)? = null
-    var onSnapshot: ((PartySnapshot) -> Unit)? = null
+    /** Mensaje de la sala con la hora (ms, reloj monótono) a la que llegó. */
+    var onMessage: ((event: String, body: JSONObject, receivedAt: Long) -> Unit)? = null
     var onPresence: ((List<PartyParticipant>) -> Unit)? = null
     var onRoomMissing: (() -> Unit)? = null
     var onError: ((String) -> Unit)? = null
@@ -39,7 +42,6 @@ class PartyClient(
 
     private var webSocket: WebSocket? = null
     private var topic = ""
-    private val myId: String = UUID.randomUUID().toString().take(8)
     private var myName = ""
     private var myAvatarUrl: String? = null
     private var shouldRun = false
@@ -52,7 +54,6 @@ class PartyClient(
     private var joinWatchdog: java.util.concurrent.ScheduledFuture<*>? = null
     private val scheduler = java.util.concurrent.Executors.newSingleThreadScheduledExecutor()
     private val participants = ConcurrentHashMap<String, PartyParticipant>()
-    private var lastSnapshot: PartySnapshot? = null
     /** Solo para quien se une: exige respuesta de alguien (evita salas fantasma). */
     private var requirePresence = false
 
@@ -83,20 +84,12 @@ class PartyClient(
         openSocket()
     }
 
-    /** Estado compartido: lo envía quien tiene la cola real (todos pueden). */
-    fun sendSnapshot(snapshot: PartySnapshot) {
-        lastSnapshot = snapshot
-        broadcast("state", snapshot.toJson())
-    }
-
-    fun announcePresence() = sendHello()
+    fun send(event: String, payload: JSONObject) = broadcast(event, payload)
 
     fun disconnect() = disconnectInternal(notify = true)
 
     fun currentParticipants(): List<PartyParticipant> =
         participants.values.sortedBy { it.name.lowercase() }
-
-    fun currentSnapshot(): PartySnapshot? = lastSnapshot
 
     // ————————————————— WebSocket —————————————————
 
@@ -151,25 +144,27 @@ class PartyClient(
             )
         }
         push("phx_join", payload, useJoinRef = true)
-        // Watchdog: si en 4 s nadie responde (sala inexistente/invitado solo),
-        // se avisa para no dejar al usuario esperando para siempre.
+        // Si el servidor no contesta se avisa, para no esperar para siempre.
         joinWatchdog = scheduler.schedule(
             {
                 if (shouldRun && !joined && requirePresence) {
                     onRoomMissing?.invoke()
                 }
             },
-            4,
+            10,
             TimeUnit.SECONDS,
         )
     }
 
     private fun handleMessage(text: String) {
+        val receivedAt = monotonicMs()
         val msg = runCatching { JSONObject(text) }.getOrNull() ?: return
         when (msg.optString("event")) {
             "phx_reply" -> {
                 val payload = msg.optJSONObject("payload") ?: return
                 val status = payload.optString("status")
+                // Los latidos también responden "ok": solo cuenta el de entrada.
+                if (joined || msg.optString("topic") != topic) return
                 if (status == "ok") {
                     joined = true
                     reconnectAttempt = 0
@@ -178,9 +173,6 @@ class PartyClient(
                     onStatus?.invoke(PartyStatus.JOINED)
                     startTimers()
                     sendHello()
-                    // Comparte el estado actual con quien ya esté en la sala
-                    // y, si somos los primeros, lo adoptamos al llegar.
-                    lastSnapshot?.let { broadcast("state", it.toJson()) }
                 } else {
                     val reason = payload.optJSONObject("response")
                         ?.optString("reason")
@@ -195,14 +187,6 @@ class PartyClient(
             "broadcast" -> {
                 val payload = msg.optJSONObject("payload") ?: return
                 when (payload.optString("event")) {
-                    "state" -> {
-                        val snap = PartySnapshot.fromJson(
-                            payload.optJSONObject("payload") ?: return,
-                        ) ?: return
-                        lastSnapshot = snap
-                        onSnapshot?.invoke(snap)
-                    }
-
                     "hello" -> {
                         val body = payload.optJSONObject("payload") ?: return
                         val id = body.optString("id")
@@ -215,9 +199,8 @@ class PartyClient(
                         )
                         if (isNew) {
                             // Presentación cruzada (termina: cada uno solo
-                            // responde a quien aún no conoce) + estado actual.
+                            // responde a quien aún no conoce).
                             sendHello()
-                            lastSnapshot?.let { broadcast("state", it.toJson()) }
                         }
                         onPresence?.invoke(currentParticipants())
                     }
@@ -228,6 +211,12 @@ class PartyClient(
                             onPresence?.invoke(currentParticipants())
                         }
                     }
+
+                    else -> onMessage?.invoke(
+                        payload.optString("event"),
+                        payload.optJSONObject("payload") ?: return,
+                        receivedAt,
+                    )
                 }
             }
 
@@ -267,7 +256,6 @@ class PartyClient(
         participants.clear()
         ws?.close(1000, "leave")
         if (notify) {
-            lastSnapshot = null
             onStatus?.invoke(PartyStatus.IDLE)
         }
     }
@@ -352,6 +340,9 @@ class PartyClient(
 
     companion object {
         private const val TAG = "PartyClient"
+
+        /** Reloj que no salta aunque cambie la hora del celular (cuenta también dormido). */
+        fun monotonicMs(): Long = SystemClock.elapsedRealtime().takeIf { it > 0L } ?: (System.nanoTime() / 1_000_000L)
         private val RECONNECT_BACKOFF_MS = longArrayOf(1_000, 2_000, 5_000, 10_000)
         private const val PRESENCE_TTL_MS = 45_000L
 

@@ -37,6 +37,7 @@ class EchoRenderersFactory(context: Context) : DefaultRenderersFactory(context) 
             SILENCE_THRESHOLD_LEVEL,
         )
         return DefaultAudioSink.Builder(context)
+            .setAudioOutputProvider(SoundClockProvider(context) { PlaybackService.roomUnavailable != null })
             .setEnableFloatOutput(enableFloatOutput)
             .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
             .setAudioProcessorChain(

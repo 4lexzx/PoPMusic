@@ -2,6 +2,7 @@ package com.popmusic.app.player
 
 import android.app.Application
 import android.util.Log
+import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.popmusic.app.PoPMusicApplication
@@ -22,6 +23,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private val app = application as PoPMusicApplication
     private val connection = app.playerConnection
+    private val room get() = app.partySession
     private val recommendations = RecommendationsRepository()
     private var autoExtend = false
     private var queueIds: Set<String> = emptySet()
@@ -39,8 +41,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         connection.onNearQueueEnd = {
-            if (!autoExtend) continueFromCurrent()
-            if (autoExtend) {
+            // En una sala solo suena lo que alguien añadió: nada de radio.
+            if (!room.active && !autoExtend) continueFromCurrent()
+            if (!room.active && autoExtend) {
                 // Igual que el playlist RD de YouTube: la radio se construye
                 // desde la semilla elegida, no desde la última canción que
                 // sonó. Así el género queda fijo y solo cambian las canciones.
@@ -71,7 +74,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
      * parecidas a la que suena, para que "siguiente" siempre tenga adónde ir.
      */
     private fun continueFromCurrent() {
-        if (app.partySession.state.value.code.isNotBlank()) return
         val queue = connection.currentQueue()
         val seed = queue.getOrNull(connection.currentIndex()) ?: return
         if (seed.streamUrl != null) return
@@ -83,7 +85,20 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         recommendations.resetRadio()
     }
 
+    /** Con sala abierta, tocar una canción añade esa canción y nada más. */
+    private fun playInRoom(song: Song?): Boolean {
+        if (!room.active) return false
+        autoExtend = false
+        radioJob?.cancel()
+        if (song == null) return true
+        val control = room.state.value.canControl
+        room.addAndPlay(song)
+        if (!control) Toast.makeText(app, "Añadida a la sala", Toast.LENGTH_SHORT).show()
+        return true
+    }
+
     fun play(songs: List<Song>, startIndex: Int = 0, autoExtend: Boolean = false) {
+        if (playInRoom(songs.getOrNull(startIndex))) return
         this.autoExtend = autoExtend
         queueIds = songs.mapTo(HashSet()) { it.id }
         radioJob?.cancel()
@@ -102,13 +117,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
      * construye con canciones parecidas a la elegida, no con el resto de la
      * lista ordenada que viniera de detrás.
      */
-    fun setPlaying(playing: Boolean) = connection.setPlaying(playing)
+    fun setPlaying(playing: Boolean) =
+        if (room.active) room.setPlaying(playing) else connection.setPlaying(playing)
 
     fun playRadio(
         seed: Song,
         genreHint: String? = null,
         artistOnly: String? = null,
     ) {
+        if (playInRoom(seed)) return
         autoExtend = true
         radioSeed = seed
         radioGenreHint = genreHint
@@ -126,6 +143,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
      */
     fun playArtist(artist: String, songs: List<Song>, startIndex: Int) {
         val seed = songs.getOrNull(startIndex)
+        if (playInRoom(seed)) return
         autoExtend = seed != null
         radioSeed = seed
         radioGenreHint = null
@@ -156,7 +174,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 batch = fetchRadio(seed)
             }
             if (batch.isEmpty()) connection.cancelPendingSkip()
-            if (batch.isNotEmpty()) {
+            if (batch.isNotEmpty() && !room.active) {
                 queueIds = queueIds + batch.map { it.id }
                 connection.addToQueue(batch)
                 Log.d(
@@ -186,22 +204,22 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun addToQueue(songs: List<Song>) {
         queueIds = queueIds + songs.map { it.id }
-        connection.addToQueue(songs)
+        app.addToQueue(songs)
     }
 
-    fun next() = connection.next()
+    fun next() = if (room.active) room.next() else connection.next()
 
-    fun previous() = connection.previous()
+    fun previous() = if (room.active) room.previous() else connection.previous()
 
-    fun togglePlayPause() = connection.togglePlayPause()
+    fun togglePlayPause() = if (room.active) room.togglePlay() else connection.togglePlayPause()
 
-    fun seekTo(positionMs: Long) = connection.seekTo(positionMs)
+    fun seekTo(positionMs: Long) = if (room.active) room.seekTo(positionMs) else connection.seekTo(positionMs)
 
     fun currentPositionMs(): Long = connection.currentPositionMs()
 
-    fun setRepeatMode(mode: Int) = connection.setRepeatMode(mode)
+    fun setRepeatMode(mode: Int) = if (room.active) room.setRepeat(mode) else connection.setRepeatMode(mode)
 
-    fun setShuffle(enabled: Boolean) = connection.setShuffle(enabled)
+    fun setShuffle(enabled: Boolean) = if (room.active) room.toggleShuffle() else connection.setShuffle(enabled)
 
     fun setInstantPlay(enabled: Boolean) {
         app.preferences.updatePlayback { it.copy(instantPlay = enabled) }

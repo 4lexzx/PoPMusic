@@ -79,6 +79,7 @@ class PlaybackService : MediaSessionService() {
                         player.isPlaying
                     ) {
                         smartPaused = true
+                        autoPausedAt = android.os.SystemClock.elapsedRealtime()
                         player.pause()
                         Log.d(TAG, "Pausa automatica: dispositivo silenciado")
                     }
@@ -146,6 +147,7 @@ class PlaybackService : MediaSessionService() {
         }
     }
     private val sleepRunnable = Runnable {
+        autoPausedAt = android.os.SystemClock.elapsedRealtime()
         mediaSession?.player?.pause()
         sharedPrefs.edit().putLong("sleep_at", 0L).apply()
     }
@@ -347,6 +349,8 @@ class PlaybackService : MediaSessionService() {
             .build()
 
         applyBoost()
+        onRoomChange = { main.post { applyRoomMode() } }
+        applyRoomMode()
 
         registerSmartPlayback()
     }
@@ -476,7 +480,14 @@ class PlaybackService : MediaSessionService() {
     private fun applySkipSilence() {
         val player = mediaSession?.player ?: return
         (player as? ExoPlayer)?.skipSilenceEnabled =
-            sharedPrefs.getBoolean("skip_silence", false)
+            roomUnavailable == null && sharedPrefs.getBoolean("skip_silence", false)
+    }
+
+    /** En una sala todos van al mismo segundo: sin recortes y con saltos exactos. */
+    private fun applyRoomMode() {
+        val player = mediaSession?.player as? ExoPlayer ?: return
+        player.setSeekParameters(if (roomUnavailable != null) SeekParameters.EXACT else SeekParameters.CLOSEST_SYNC)
+        applySkipSilence()
     }
 
     private fun shuffleFromCurrent(player: ExoPlayer) {
@@ -803,6 +814,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun dropFromQueue(id: String) {
+        roomUnavailable?.let { return it(id) }
         val player = mediaSession?.player ?: return
         for (i in player.mediaItemCount - 1 downTo 0) {
             if (i != player.currentMediaItemIndex && player.getMediaItemAt(i).mediaId == id) {
@@ -819,12 +831,16 @@ class PlaybackService : MediaSessionService() {
         val id = player.currentMediaItem?.mediaId ?: return
         val causes = generateSequence<Throwable>(error.cause) { it.cause }.take(6).toList()
         val unavailable = causes.any { it is SongUnavailableException }
+        val room = roomUnavailable
         when {
+            // En una sala nadie salta por su cuenta.
+            room != null && unavailable -> room(id)
+
             // En pausa no se mueve nada; sin red o con YouTube frenando
             // fallarían todas: se espera a que se vuelva a dar a reproducir.
             !player.playWhenReady -> Unit
 
-            !hasNetwork() || causes.any { it is YouTubeBusyException } -> player.pause()
+            !hasNetwork() || causes.any { it is YouTubeBusyException } -> autoPause(player)
 
             !unavailable && retriedId != id -> {
                 retriedId = id
@@ -832,16 +848,21 @@ class PlaybackService : MediaSessionService() {
                 player.prepare()
             }
 
-            ++failures <= MAX_FAILURES && player.hasNextMediaItem() -> {
+            room == null && ++failures <= MAX_FAILURES && player.hasNextMediaItem() -> {
                 player.seekToNextMediaItem()
                 player.prepare()
             }
 
             else -> {
                 failures = 0
-                player.pause()
+                autoPause(player)
             }
         }
+    }
+
+    private fun autoPause(player: Player) {
+        autoPausedAt = android.os.SystemClock.elapsedRealtime()
+        player.pause()
     }
 
     override fun onGetSession(
@@ -865,6 +886,7 @@ class PlaybackService : MediaSessionService() {
         Log.d(CLOSE_TAG, "servicio destruido (closeForGood=$closeForGood)")
         super.onDestroy()
         live = null
+        onRoomChange = null
         if (!closeForGood) runCatching { saveSnapshot() }
         runCatching { unregisterReceiver(smartReceiver) }
         runCatching { audioManager.unregisterAudioDeviceCallback(audioDeviceCallback) }
@@ -899,6 +921,31 @@ class PlaybackService : MediaSessionService() {
         @Volatile
         var live: Player? = null
             private set
+
+        /** Cuándo pausó la app por su cuenta (silencio, temporizador, sin red). */
+        @Volatile
+        var autoPausedAt = -10_000L
+            private set
+
+        /**
+         * Por dónde va el sonido de verdad. El controlador solo lo sabe cada 3 s
+         * y entre medias lo calcula: no sirve para sincronizar una sala.
+         */
+        fun livePositionMs(index: Int): Long? =
+            live?.takeIf { it.currentMediaItemIndex == index }?.let {
+                val age = if (it.isPlaying) SoundClock.ageMs() else 0L
+                it.currentPosition + (age * it.playbackParameters.speed).toLong()
+            }
+
+        private var onRoomChange: (() -> Unit)? = null
+
+        /** Con sala abierta: recibe la canción que este celular no puede reproducir. */
+        @Volatile
+        var roomUnavailable: ((String) -> Unit)? = null
+            set(value) {
+                field = value
+                onRoomChange?.invoke()
+            }
 
         const val TAG = "PlaybackService"
         /** Tag compartido con AppCloseReceiver para ver el cierre 8 min en un solo filtro. */

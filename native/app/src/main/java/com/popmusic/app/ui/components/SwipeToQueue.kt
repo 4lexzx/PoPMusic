@@ -57,7 +57,7 @@ fun SwipeToQueue(song: Song, modifier: Modifier = Modifier, content: @Composable
                 if (armed) {
                     armed = false
                     val app = context.applicationContext as? PoPMusicApplication
-                    app?.playerConnection?.addToQueue(listOf(song))
+                    app?.addToQueue(listOf(song))
                     Toast.makeText(context, "Añadida a la cola", Toast.LENGTH_SHORT).show()
                 }
                 scope.launch { offset.animateTo(0f, spring(0.75f, 420f)) }

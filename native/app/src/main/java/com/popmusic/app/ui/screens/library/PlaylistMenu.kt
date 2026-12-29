@@ -102,7 +102,7 @@ internal fun PlaylistMenu(
                 }
                 Tile(Icons.Rounded.QueueMusic, "A la cola", Modifier.weight(1f)) {
                     run {
-                        app.playerConnection.addToQueue(songs)
+                        app.addToQueue(songs)
                         Toast.makeText(context, "Añadida a la cola", Toast.LENGTH_SHORT).show()
                     }
                 }
