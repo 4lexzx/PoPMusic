@@ -1,15 +1,15 @@
 {
   "published": true,
-  "versionCode": 17,
-  "versionName": "0.1.17",
-  "apkUrl": "https://github.com/4lexzx/PoPMusic/releases/download/v0.1.17/PoPMusic-v0.1.17.apk",
-  "sha256": "fd51c949e2e6f9bbcd69afac105b6444ec8155fcf3129282572ad3c57d67bc17",
-  "sizeBytes": 13270261,
+  "versionCode": 18,
+  "versionName": "0.1.18",
+  "apkUrl": "https://github.com/4lexzx/PoPMusic/releases/download/v0.1.18/PoPMusic-v0.1.18.apk",
+  "sha256": "8b466552e9802d75fe0798aaa64fdc667230437c07220ad1be41e44c88c46b25",
+  "sizeBytes": 13286649,
   "mandatory": false,
   "changelog": [
-    "Reproducción: Corregido un fallo de conexión que podía impedir que sonaran canciones.",
-    "Fluidez: Cristal líquido más ligero y animaciones corregidas.",
-    "Letras: Se ajustan solas escuchando la canción.",
-    "Cuenta: Entra con Google y comparte tu biblioteca con la PC."
+    "Salas: La música empieza a la vez en todos los celulares.",
+    "Salas: Buscador más rápido y con sugerencias desde el inicio.",
+    "Salas: Solo entra la música que alguien añade.",
+    "Salas: Nuevo «Solo yo controlo» para el creador."
   ]
 }
